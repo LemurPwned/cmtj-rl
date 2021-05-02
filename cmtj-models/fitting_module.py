@@ -10,7 +10,7 @@ import csv
 from collections import defaultdict
 import matplotlib.pyplot as plt
 
-OeToAm = 79.57747154594
+# OeToAm = 79.57747154594
 OeToAm = 1
 
 
@@ -72,7 +72,7 @@ def optimisation_step(
                      w=w,
                      l=l,
                      R_key=R_key)
-    return -np.sum(np.power(R - target, 4))
+    return -np.sum(np.power(R - target, 2))
 
 
 def simulate_all(
@@ -110,8 +110,8 @@ def simulate(H: List[Tuple[float, float, float]], Ms: float, Ku: float,
              x: float, y: float, z: float, damping: float) -> np.ndarray:
     demagTensor = [
         CVector(0., 0., 0.),
-        CVector(0., 1., 0.),
-        CVector(0., 0., 0.)
+        CVector(0., 0., 0.),
+        CVector(0., 0., 1.)
     ]
     dipoleTensor = [
         CVector(0., 0., 0.),
@@ -122,7 +122,7 @@ def simulate(H: List[Tuple[float, float, float]], Ms: float, Ku: float,
     anis = anis / np.linalg.norm(anis)
     l1 = Layer(
         id="free",
-        mag=CVector(0., 0., 1.),
+        mag=CVector(0., 1., 0.),
         anis=CVector(*anis.tolist()),
         Ms=Ms,
         thickness=2.34e-9,
@@ -184,13 +184,12 @@ def fit_junction_parameters(optim_steps: int, org_H_series: List[float],
                      **const_params)
     start = tm.time()
     bounds_transformer = SequentialDomainReductionTransformer()
-    optimizer = BayesianOptimization(
-        opt_fn,
-        pbounds=pbounds,
-         bounds_transformer=bounds_transformer,
-        random_state=optim_steps)
+    optimizer = BayesianOptimization(opt_fn,
+                                     pbounds=pbounds,
+                                     bounds_transformer=bounds_transformer,
+                                     random_state=optim_steps)
     try:
-        optimizer.maximize(init_points=10, n_iter=150)
+        optimizer.maximize(init_points=5, n_iter=150)
     except KeyboardInterrupt:
         pass
 
@@ -275,19 +274,19 @@ if __name__ == "__main__":
         # 'x': (0., 1.),
         # 'y': (0., 1.),
         # 'z': (0., 1.),
-        'Rxx0': (0., 300.),
+        'Rxx0': (0.1, 300.),
         # 'Rxy0': (-50, 5),
         # 'AHE': (-50, 50),
-        # 'SMR': (-50., 50.),
-        # 'AMR': (-50., 50.),
-        'damping': (0.01, 0.1)
+        'SMR': (-12., -5),
+        'AMR': (-0.9, -0.1),
+        'damping': (0.01, 0.2)
     }
 
     constant_params = {
         'Rxy0': 0.0,
         'AHE': 0.0,
-        'SMR': -8.7,
-        'AMR': -0.28769,
+        # 'SMR': -8.7,
+        # 'AMR': -0.28769,
         'w': 20,
         'l': 30,
         'x': 0,
