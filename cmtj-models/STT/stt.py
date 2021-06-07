@@ -62,9 +62,6 @@ def oscillator_spectrum(junction: Junction, H_start: float, H_stop: float, n_poi
     H_space = np.linspace(H_start, H_stop, n_points, endpoint=True)
     junction.setLayerCurrentDriver(
         "all", cmtj.ScalarDriver.getConstantDriver(current_density))
-
-    cut = steps//2
-    # spectrum = np.zeros((n_points, cut-1))
     spectrum = []
     for i, H in enumerate(tqdm(H_space)):
         junction.clearLog()
