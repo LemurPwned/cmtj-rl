@@ -1,4 +1,4 @@
-from cmtj import *
+from cmtj import CVector, Junction, ScalarDriver, AxialDriver, Layer, Reference
 
 from cmtj.stack import SeriesStack
 from cmtj.utils import FieldScan
@@ -59,12 +59,13 @@ opt_params2 = {
     'Ms2': 1.0155782937597275
 }
 
-N = 10
+N = 100
 Ms1_range = np.concatenate(
     (np.linspace(0.9, opt_params["Ms1"],
-                 N), np.linspace(opt_params["Ms1"] + 0.1, 1.1, N)))
+                 N), np.linspace(opt_params["Ms1"] + 0.01, 0.99
+                 , N)))
 Ku1_range = np.concatenate(
-    (np.linspace(0.3e6, opt_params["Ku1"],
+    (np.linspace(0.2e6, opt_params["Ku1"],
                  N), np.linspace(opt_params["Ku1"] + 0.05e6, 0.8e6, N)))
 
 ANGLE_DISC = 10
@@ -103,8 +104,8 @@ control_params = {
         "disc": ANGLE_DISC
     },
     "coupling": {
-        "min": -0.2,
-        "max": 0.2,
+        "min": -0.1,
+        "max": 0.1,
         "disc": COUPLING_DISC
     },
     "current": {
@@ -185,17 +186,21 @@ class OscillatorEnv(gym.Env):
                  sim_time: float = 5e-9,
                  fdiff_eps: float = 1e-3,
                  max_steps: int = 300,
+                 shape_reward: bool = True,
                  continuous_action: bool = False,
+                 seed = 42,
+                 fft_ratio = 0.1,
                  encode: bool = False) -> None:
         super().__init__()
-        self.rng = np.random.default_rng(42)
+        self.rng = np.random.default_rng(seed=seed)
         self.sim_time = sim_time
         self.int_time = int_time
-        self.start_time = 0.1 * sim_time
+        self.start_time = fft_ratio * sim_time
         self.counter = 0
         self.max_steps = max_steps
         self.fdiff_eps = fdiff_eps
         self.hidden_state = {}
+        self.shape_reward = shape_reward
         # digitized param
         self.params = create_bins(control_params)
         self.control_parameters = {
@@ -211,46 +216,41 @@ class OscillatorEnv(gym.Env):
         self.freqs = fftfreq(len(tm_indx), d=self.int_time)
         self.indx = np.argwhere((self.freqs <= MAX_FREQ)
                                 & (self.freqs >= MIN_FREQ)).ravel()
-        self.finish_reward = 100
-        self.punish_reward = -0.1
-
-        self.observation_space = gym.spaces.Box(
-            low=0,
-            high=1,
-            shape=(len(self.indx), ),
-            dtype=np.float32,
-        )
-        self.observation_space = gym.spaces.Box(low=0,
+        self.finish_reward = 1000
+        self.punish_reward = 1
+        self.prev_shaping = None
+        self.prev_fdiff = None
+        self.observation_space = gym.spaces.Box(low=-np.inf,
                                                 high=np.inf,
-                                                shape=(9, ),
+                                                shape=(8, ),
                                                 dtype=np.float32)
         self.conitnuous_action = continuous_action
         if not continuous_action:
             self.action_space = gym.spaces.Discrete(6)
         else:
             self.action_space = gym.spaces.Box(
-                low=np.asarray([
-                    self.params["coupling"]["min"],
-                    self.params["field"]["min"], self.params["current"]["min"]
-                ]),
-                high=np.asarray([
-                    self.params["coupling"]["max"],
-                    self.params["field"]["max"], self.params["current"]["max"]
-                ]),
+                low=-1,
+                high=1,
                 shape=(3, ),
                 dtype=np.float32)
 
     def reward_range(self):
         return (self.punish_reward, self.finish_reward)
+    
 
-    def create(self) -> None:
+    def unnormalise_action(self, action: np.ndarray) -> np.ndarray:
+        return np.asarray([
+            self.params["coupling"]["min"] +
+            action[0] * self.params["coupling"]["inc"],
+            self.params["field"]["min"] +
+            action[1] * self.params["field"]["inc"],
+            self.params["current"]["min"] +
+            action[2] * self.params["current"]["inc"]
+        ])
+
+    def create(self, opt_params_loc) -> SeriesStack:
         j1 = create_junction(**opt_params)
-        # Msample = self.rng.choice(Ms1_range)
-        # Ksample = self.rng.choice(Ku1_range)
-        # opt_params2["Ms1"] = Msample
-        # opt_params2["Ku1"] = Ksample
-
-        j2 = create_junction(**opt_params2)
+        j2 = create_junction(**opt_params_loc)
         stack = SeriesStack([j1, j2])
         stack.setCouplingStrength(0)
         stack.setCoupledCurrentDriver(ScalarDriver.getConstantDriver(0))
@@ -262,9 +262,15 @@ class OscillatorEnv(gym.Env):
                                 self.params[k]["max"])
         return params
 
-    def step(self, action: Union[np.ndarray, int]) -> float:
+    def step(self, action: Union[np.ndarray, int]) -> Tuple[np.ndarray, float, 
+                                                            bool , dict]:
         self.counter += 1
+        action_magnitude = 1
         if self.conitnuous_action:
+            # check if action is normalised
+            assert np.logical_and(action >= -1, action <= 1).all()
+            action_magnitude = np.power(action[1:] + 1, 2).sum()
+            action = self.unnormalise_action(action)
             dc = action[0] - self.control_parameters["coupling"]
             dh = action[1] - self.control_parameters["field"]
             dj = action[2] - self.control_parameters["current"]
@@ -312,17 +318,17 @@ class OscillatorEnv(gym.Env):
                 ScalarDriver.getConstantDriver(H.y),
                 ScalarDriver.getConstantDriver(H.z),
             ))
-        state, reward, done = self.simulate(dj, dh, dc)
-        if self.counter >= self.max_steps:
-            done = True
+        state, reward, done, truncated = self.simulate(dj, dh, dc, action_magnitude)
         return state, reward, done, {
             "coupling": self.control_parameters["coupling"],
             "current": self.control_parameters["current"],
             "field": self.control_parameters["field"],
             "fdiff": self.hidden_state["fdiff"],
+            "is_success": done and not truncated,
+            "TimeLimit.truncated": truncated
         }
 
-    def simulate(self, dj, dh, dc) -> Tuple[np.ndarray, float, bool]:
+    def simulate(self, dj, dh, dc, action_magnitude) -> Tuple[np.ndarray, float, bool, bool]:
         self.stack.clearLogs()
         self.stack.runSimulation(
             self.sim_time,
@@ -330,21 +336,36 @@ class OscillatorEnv(gym.Env):
             self.int_time,
         )
         feature = self.compute_features(dj, dh, dc)
-        reward = self.get_reward()
-        done = False
-        if self.hidden_state["fdiff"] <= self.fdiff_eps:
-            done = True
-        return self.encode_state(feature), reward, done
+        fdiff = feature[-1]
+        reward = 0
 
-    def encode_state(self, observation) -> Tuple[float, float, float, float]:
+        if self.shape_reward:
+            shaping = -self.punish_reward - np.sqrt(np.clip(fdiff, 0, 10))
+            shaping *= 100
+            if self.prev_shaping is not None:
+                reward = shaping - self.prev_shaping
+            self.prev_shaping = shaping
+        else:
+            reward = -self.punish_reward
+        done, truncated = False, False
+        if fdiff <= self.fdiff_eps:
+            reward = self.finish_reward
+            done = True
+        if self.counter >= self.max_steps:
+            reward = -self.finish_reward
+            truncated = True
+            done = True
+        return self.encode_state(feature), reward, done, truncated
+
+    def encode_state(self, observation) -> np.ndarray:
         """State of the environment is the angle of the free layer"""
         # digitize fourier transform
         if self.encode:
             obs = np.digitize(observation, self.params["fft_ampl"]["bins"])
-            return tuple(obs.tolist())
+            return obs.squeeze()
         return observation.astype(np.float32).squeeze()
 
-    def compute_features(self, dj, dh, dc) -> None:
+    def compute_features(self, dj, dh, dc) -> np.ndarray:
         log1 = self.stack.getLog(0)
         log2 = self.stack.getLog(1)
         # compute frequency difference
@@ -365,30 +386,28 @@ class OscillatorEnv(gym.Env):
         fmax1 = self.freqs[idxfmax1]
         fmax2 = self.freqs[idxfmax2]
 
-        fdiff = np.abs(fmax1 - fmax2) / 1e9
+        fdiff = ((fmax1 - fmax2) / 1e9)**2
+        der_fdiff = 0
+        if self.prev_fdiff is not None:
+            der_fdiff = fdiff - self.prev_fdiff
+        self.prev_fdiff = fdiff
         self.hidden_state["fdiff"] = fdiff
 
         # compute the derivatves of f/dj and f/dH
         df1 = (fmax1 - self.hidden_state["f1"])
         df2 = (fmax2 - self.hidden_state["f2"])
         if dj > 0:
-            df1dj = df1 / dj
-            df2dj = df2 / dj
+            dfdj = der_fdiff/ dj
         else:
-            df1dj = 0
-            df2dj = 0
+            dfdj = 0
         if dh > 0:
-            df1dh = df1 / dh
-            df2dh = df2 / dh
+            dfdh = der_fdiff / dh
         else:
-            df1dh = 0
-            df2dh = 0
+            dfdh = 0
         if dc > 0:
-            df1dc = df1 / dc
-            df2dc = df2 / dc
+            dfdc = der_fdiff / dc
         else:
-            df1dc = 0
-            df2dc = 0
+            dfdc = 0
         # update hidden state
         self.hidden_state["f1"] = fmax1
         self.hidden_state["f2"] = fmax2
@@ -396,27 +415,27 @@ class OscillatorEnv(gym.Env):
         # rmix = np.abs(fR1 * fR2)
         # normalise
         # rmix = rmix / np.max(rmix)
-        return np.asarray([
-            df1dj, df2dj, df1dh, df2dh, df1dc, df2dc, fmax1 / 1e9, fmax2 / 1e9,
+        return np.asarray([dfdj, dfdh, dfdc, df1, df2,
+             fmax1 / 1e9, fmax2 / 1e9,
             fdiff
         ],
                           dtype=np.float32).squeeze()
 
-    def get_reward(self) -> float:
-        fdiff = self.hidden_state["fdiff"]
-        if fdiff <= self.fdiff_eps:
-            return self.finish_reward
-        else:
-            return self.punish_reward * fdiff
 
     def seed(self, seed=None):
-        ...
-        # return self.reset(seed=seed)
+        return self.reset(seed=seed)
 
-    def reset(self, seed=None, options=None) -> None:
+    def reset(self, seed=None, options=None) -> np.ndarray:
         super().reset(seed=seed, options=options)
+        self.rng = np.random.default_rng(seed=seed)
         self.counter = 0
-        self.stack = self.create()
+        Msample = self.rng.choice(Ms1_range)
+        Ksample = self.rng.choice(Ku1_range)
+        opt_params2["Ms1"] = Msample
+        opt_params2["Ku1"] = Ksample
+
+
+        self.stack = self.create(opt_params2)
         self.control_parameters = {
             "coupling": 0,
             "field": self.params["field"]["min"],
@@ -427,7 +446,7 @@ class OscillatorEnv(gym.Env):
             "f1": 0,
             "f2": 0,
         }
-        state, _, _ = self.simulate(0, 0, 0)
+        state, _, _, _ = self.simulate(0, 0, 0, 0)
         info = {
             "coupling": self.control_parameters["coupling"],
             "current": self.control_parameters["current"],
@@ -437,14 +456,8 @@ class OscillatorEnv(gym.Env):
         return state
 
 
-# env = OscillatorEnv(int_time=1e-12, sim_time=10e-9)
-# env.reset()
-# from itertools import count
-# for i in count():
-#     state, reward, done, _ = env.step(0)
-#     if done:
-#         break
-#     print(i, state.shape)
-# from stable_baselines3.common.env_checker import check_env
+if __name__ == "__main__":
+    from stable_baselines3.common.env_checker import check_env
 
-# check_env(env, warn=True)
+    env = OscillatorEnv(int_time=1e-12, sim_time=10e-9)
+    check_env(env, warn=True)

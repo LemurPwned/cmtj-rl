@@ -343,7 +343,7 @@ class Environment:
 
         return False
 
-    def reset(self) -> None:
+    def reset(self, seed=None) -> None:
         self.stack = self.create()
         self.diff_counter = self.reset_counter
         self.control_parameters = {
