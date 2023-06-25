@@ -224,7 +224,7 @@ class OscillatorEnv(gym.Env):
                                                 high=np.inf,
                                                 shape=(8, ),
                                                 dtype=np.float32)
-        self.conitnuous_action = continuous_action
+        self.continuous_action = continuous_action
         if not continuous_action:
             self.action_space = gym.spaces.Discrete(6)
         else:
@@ -266,7 +266,7 @@ class OscillatorEnv(gym.Env):
                                                             bool , dict]:
         self.counter += 1
         action_magnitude = 1
-        if self.conitnuous_action:
+        if self.continuous_action:
             # check if action is normalised
             assert np.logical_and(action >= -1, action <= 1).all()
             action_magnitude = np.power(action[1:] + 1, 2).sum()
@@ -329,6 +329,14 @@ class OscillatorEnv(gym.Env):
         }
 
     def simulate(self, dj, dh, dc, action_magnitude) -> Tuple[np.ndarray, float, bool, bool]:
+        # reset the stack to preserve Markov assumption
+        for junction_id in range(2):
+            self.stack.setMagnetistation(
+                junction_id, "free", CVector(0.1, 0.1, .9)
+            )
+            self.stack.setMagnetistation(
+                junction_id, "bottom", CVector(1., 0, 0)
+            )
         self.stack.clearLogs()
         self.stack.runSimulation(
             self.sim_time,
@@ -341,7 +349,7 @@ class OscillatorEnv(gym.Env):
 
         if self.shape_reward:
             shaping = -self.punish_reward - np.sqrt(np.clip(fdiff, 0, 10))
-            shaping *= 100
+            shaping *= 1
             if self.prev_shaping is not None:
                 reward = shaping - self.prev_shaping
             self.prev_shaping = shaping

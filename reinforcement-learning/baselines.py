@@ -17,7 +17,7 @@ from wandb.integration.sb3 import WandbCallback
 simple_env = False
 MAX_STEPS = 100
 LOG_INTERVAL = 100
-DEVICE = 'cpu'
+DEVICE = 'cuda'
 net_config = {
     "gamma": 0.9999,
     "exploration_fraction": 0.05,
@@ -55,7 +55,7 @@ if __name__ == '__main__':
         # Create the vectorized environment
         env_cls = OscillatorEnv
         env_kwrags = {"int_time": 1e-12,
-                        "sim_time": 8e-9,
+                        "sim_time": 12e-9,
                         "encode": False,
                         "fdiff_eps": 0.1,
                         "continuous_action": False,
