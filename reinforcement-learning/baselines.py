@@ -13,11 +13,13 @@ from stable_baselines3.common.noise import (NormalActionNoise,
 from stable_baselines3.common.vec_env import (SubprocVecEnv, VecMonitor,
                                               VecNormalize)
 from wandb.integration.sb3 import WandbCallback
+import os 
 
-simple_env = False
-MAX_STEPS = 100
+os.environ['WANDB_MODE'] = 'offline'
+simple_env = True
+MAX_STEPS = 300
 LOG_INTERVAL = 100
-DEVICE = 'cuda'
+DEVICE = 'cpu'
 net_config = {
     "gamma": 0.9999,
     "exploration_fraction": 0.05,
@@ -37,16 +39,28 @@ config = {"max_steps": MAX_STEPS, **net_config, "eval_episodes": 50}
 num_episodes = int(1.2e8)
 if __name__ == '__main__':
     freeze_support()
-    if simple_env:
-        from simple_env import SynchronisationEnvironment
-        proj = 'RL-cmtj'
+    # if simple_env:
+    #     from simple_env import SynchronisationEnvironment
+    #     proj = 'RL-cmtj'
 
-        env_cls = SynchronisationEnvironment
-        env_kwrags = {"size": 500, 
-                      "include_derivative": True,
-                        "phase_action": True,
-                      "obs_noise_std": 0.08, "max_steps": MAX_STEPS}
-        config["eval_episodes"] = 100
+    #     env_cls = SynchronisationEnvironment
+    #     env_kwrags = {"size": 500, 
+    #                   "include_derivative": True,
+    #                     "phase_action": True,
+    #                   "obs_noise_std": 0.08, "max_steps": MAX_STEPS}
+    #     config["eval_episodes"] = 100
+    #     eval_period = 5*LOG_INTERVAL
+    if simple_env:
+        from single_mtj_env import SingleOscillatorEnv
+        proj = 'Coupling-RL'
+        num_episodes = int(1.2e6)
+        env_cls = SingleOscillatorEnv
+        env_kwrags = {"int_time": 1e-12,
+                        "sim_time": 12e-9,
+                        "fdiff_eps": 0.2,
+                        "continuous_action": False,
+                        "shape_reward": True,
+                        "max_steps": MAX_STEPS}
         eval_period = 5*LOG_INTERVAL
     else:
         from osc_env import OscillatorEnv
@@ -59,15 +73,15 @@ if __name__ == '__main__':
                         "encode": False,
                         "fdiff_eps": 0.1,
                         "continuous_action": False,
-                        "shape_reward": False,
+                        "shape_reward": True,
                         "max_steps": MAX_STEPS}
         eval_period = 5*LOG_INTERVAL
     env = make_vec_env(env_cls, n_envs=num_cpu, env_kwargs=env_kwrags)
         
     env = VecMonitor(env, filename=None)
-    env = VecNormalize(env, clip_obs=15, clip_reward=1000)
+    env = VecNormalize(env)
     
-    # n_actions = env.action_space.shape[-1]
+    # n_actions = env.action_space.sha  pe[-1]
     # action_noise = OrnsteinUhlenbeckActionNoise(mean=np.zeros(n_actions), sigma=0.1 * np.ones(n_actions))
 
 

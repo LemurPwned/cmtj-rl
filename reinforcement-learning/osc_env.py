@@ -59,19 +59,20 @@ opt_params2 = {
     'Ms2': 1.0155782937597275
 }
 
+
 N = 100
 Ms1_range = np.concatenate(
     (np.linspace(0.9, opt_params["Ms1"],
-                 N), np.linspace(opt_params["Ms1"] + 0.01, 0.99
+                 N), np.linspace(opt_params["Ms1"] + 0.01, 0.98
                  , N)))
 Ku1_range = np.concatenate(
-    (np.linspace(0.2e6, opt_params["Ku1"],
-                 N), np.linspace(opt_params["Ku1"] + 0.05e6, 0.8e6, N)))
+    (np.linspace(0.18e6, opt_params["Ku1"],
+                 N), np.linspace(opt_params["Ku1"] + 0.05e6, 1.3e6, N)))
 
 ANGLE_DISC = 10
-COUPLING_DISC = 15
-CURRENT_DISC = 15
-FIELD_DISC = 15
+COUPLING_DISC = 50
+CURRENT_DISC = 50
+FIELD_DISC = 50
 FREQ_DISC = 40
 PHASE_DISC = 60
 MAX_FREQ = 20e9
@@ -104,8 +105,8 @@ control_params = {
         "disc": ANGLE_DISC
     },
     "coupling": {
-        "min": -0.1,
-        "max": 0.1,
+        "min": -0.15,
+        "max": 0.15,
         "disc": COUPLING_DISC
     },
     "current": {
@@ -190,6 +191,7 @@ class OscillatorEnv(gym.Env):
                  continuous_action: bool = False,
                  seed = 42,
                  fft_ratio = 0.1,
+                 tau: int = 30,
                  encode: bool = False) -> None:
         super().__init__()
         self.rng = np.random.default_rng(seed=seed)
@@ -224,6 +226,13 @@ class OscillatorEnv(gym.Env):
                                                 high=np.inf,
                                                 shape=(8, ),
                                                 dtype=np.float32)
+        probs_left = np.exp(-np.arange(0, N) / tau) / np.sum(
+                    np.exp(-np.arange(0, N) / tau)
+                )
+        probs_right = np.exp(np.arange(0, N) / tau) / np.sum(
+                    np.exp(np.arange(0, N) / tau))
+        self.probs = np.concatenate((probs_left, probs_right))
+        self.probs = self.probs / np.sum(self.probs)
         self.continuous_action = continuous_action
         if not continuous_action:
             self.action_space = gym.spaces.Discrete(6)
@@ -305,6 +314,13 @@ class OscillatorEnv(gym.Env):
                 raise ValueError(f"Action not defined: {action}")
             self.control_parameters = self.clip_params(self.control_parameters)
 
+
+        self.control_parameters = {
+            "coupling": 0,
+            "current": 3e10,
+            "field": 300e3
+        }
+        dj, dh, dc = 0, 0, 0
         self.stack.setCouplingStrength(self.control_parameters["coupling"])
         self.stack.setCoupledCurrentDriver(
             ScalarDriver.getConstantDriver(
@@ -356,13 +372,21 @@ class OscillatorEnv(gym.Env):
         else:
             reward = -self.punish_reward
         done, truncated = False, False
+        f1 = self.hidden_state["f1"]
+        f2 = self.hidden_state["f2"]
+        if f1 < self.fdiff_eps and f2 < self.fdiff_eps:
+            reward = -10*self.punish_reward
         if fdiff <= self.fdiff_eps:
-            reward = self.finish_reward
+            if f1 > self.fdiff_eps and f2 > self.fdiff_eps:
+                reward = self.finish_reward
+            else:
+                reward = -self.finish_reward
             done = True
         if self.counter >= self.max_steps:
             reward = -self.finish_reward
             truncated = True
             done = True
+        
         return self.encode_state(feature), reward, done, truncated
 
     def encode_state(self, observation) -> np.ndarray:
@@ -437,15 +461,15 @@ class OscillatorEnv(gym.Env):
         super().reset(seed=seed, options=options)
         self.rng = np.random.default_rng(seed=seed)
         self.counter = 0
-        Msample = self.rng.choice(Ms1_range)
-        Ksample = self.rng.choice(Ku1_range)
+        Msample = self.rng.choice(Ms1_range, p=self.probs)
+        Ksample = self.rng.choice(Ku1_range, p=self.probs)
         opt_params2["Ms1"] = Msample
         opt_params2["Ku1"] = Ksample
 
 
         self.stack = self.create(opt_params2)
         self.control_parameters = {
-            "coupling": 0,
+            "coupling": 0.,
             "field": self.params["field"]["min"],
             "current": self.params["current"]["min"],
         }
