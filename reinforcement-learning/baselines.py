@@ -15,21 +15,21 @@ from stable_baselines3.common.vec_env import (SubprocVecEnv, VecMonitor,
 from wandb.integration.sb3 import WandbCallback
 import os 
 
-os.environ['WANDB_MODE'] = 'offline'
+# os.environ['WANDB_MODE'] = 'offline'
 simple_env = True
 MAX_STEPS = 300
 LOG_INTERVAL = 100
 DEVICE = 'cpu'
 net_config = {
     "gamma": 0.9999,
-    "exploration_fraction": 0.05,
-    "exploration_final_eps": 0.07,
+    # "exploration_fraction": 0.05,
+    # "exploration_final_eps": 0.07,
     # "target_update_interval": 600,
     # "learning_starts": 1000,
     # "buffer_size": 10000,
     "batch_size": 512,
     "learning_rate": 1e-4,
-    "policy_kwargs": dict(net_arch=[400, 300]),
+    "policy_kwargs": dict(net_arch=[64, 64]),
     "seed": 2,
     "device": DEVICE,
 }
@@ -56,8 +56,8 @@ if __name__ == '__main__':
         num_episodes = int(1.2e6)
         env_cls = SingleOscillatorEnv
         env_kwrags = {"int_time": 1e-12,
-                        "sim_time": 12e-9,
-                        "fdiff_eps": 0.2,
+                        "sim_time": 8e-9,
+                        "fdiff_eps": 0.1,
                         "continuous_action": False,
                         "shape_reward": True,
                         "max_steps": MAX_STEPS}

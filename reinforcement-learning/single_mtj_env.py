@@ -59,18 +59,18 @@ opt_params2 = {
 N = 100
 Ms1_range = np.concatenate(
     (np.linspace(0.9, opt_params["Ms1"],
-                 N), np.linspace(opt_params["Ms1"] + 0.01, 0.98
+                 N), np.linspace(opt_params["Ms1"] + 0.01, 1.05
                  , N)))
 Ku1_range = np.concatenate(
-    (np.linspace(0.18e6, opt_params["Ku1"],
-                 N), np.linspace(opt_params["Ku1"] + 0.05e6, 1.3e6, N)))
+    (np.linspace(0.3e6, opt_params["Ku1"],
+                 N), np.linspace(opt_params["Ku1"] + 0.05e6, 1.1e6, N)))
 
 ANGLE_DISC = 10
 CURRENT_DISC = 80
 FIELD_DISC = 80
 FREQ_DISC = 40
 PHASE_DISC = 60
-MAX_FREQ = 20e9
+MAX_FREQ = 100e9
 MIN_FREQ = 0.1e9
 FFT_DISC = 50
 control_params = {
@@ -206,9 +206,9 @@ class SingleOscillatorEnv(gym.Env):
         self.punish_reward = 1
         self.prev_shaping = None
         self.prev_fdiff = None
-        self.observation_space = gym.spaces.Box(low=-np.inf,
-                                                high=np.inf,
-                                                shape=(6, ),
+        self.observation_space = gym.spaces.Box(low=-1,
+                                                high=1,
+                                                shape=(7, ),
                                                 dtype=np.float32)
         probs_left = np.exp(-np.arange(0, N) / tau) / np.sum(
                     np.exp(-np.arange(0, N) / tau)
@@ -233,12 +233,10 @@ class SingleOscillatorEnv(gym.Env):
 
     def unnormalise_action(self, action: np.ndarray) -> np.ndarray:
         return np.asarray([
-            self.params["coupling"]["min"] +
-            action[0] * self.params["coupling"]["inc"],
             self.params["field"]["min"] +
-            action[1] * self.params["field"]["inc"],
+            action[0] * self.params["field"]["inc"],
             self.params["current"]["min"] +
-            action[2] * self.params["current"]["inc"]
+            action[1] * self.params["current"]["inc"]
         ])
 
     def create(self, opt_params_loc) -> Junction:
@@ -258,16 +256,14 @@ class SingleOscillatorEnv(gym.Env):
         if self.continuous_action:
             # check if action is normalised
             assert np.logical_and(action >= -1, action <= 1).all()
-            action_magnitude = np.power(action[1:] + 1, 2).sum()
+            action_magnitude = np.power(action + 1, 2).sum()
             action = self.unnormalise_action(action)
-            dc = action[0] - self.control_parameters["coupling"]
-            dh = action[1] - self.control_parameters["field"]
-            dj = action[2] - self.control_parameters["current"]
-            self.control_parameters["coupling"] = action[0]
-            self.control_parameters["field"] = action[1]
-            self.control_parameters["current"] = action[2]
+            dh = action[0] - self.control_parameters["field"]
+            dj = action[1] - self.control_parameters["current"]
+            self.control_parameters["field"] = action[0]
+            self.control_parameters["current"] = action[1]
         else:
-            dj, dh, dc = 0, 0, 0
+            dj, dh = 0, 0
             if action == ActionSpace.INCREASE_CURRENT:
                 self.control_parameters["current"] += self.params["current"][
                     "inc"]
@@ -286,12 +282,6 @@ class SingleOscillatorEnv(gym.Env):
                 raise ValueError(f"Action not defined: {action}")
             self.control_parameters = self.clip_params(self.control_parameters)
 
-
-        # self.control_parameters = {
-        #     "current": 3e10,
-        #     "field": 300e3
-        # }
-        dj, dh = 0, 0
         self.mtj.setLayerCurrentDriver(
             "all",
             ScalarDriver.getConstantDriver(
@@ -306,7 +296,8 @@ class SingleOscillatorEnv(gym.Env):
                 ScalarDriver.getConstantDriver(H.y),
                 ScalarDriver.getConstantDriver(H.z),
             ))
-        state, reward, done, truncated = self.simulate(dj, dh, dc, action_magnitude)
+        state, reward, done, truncated = self.simulate(dj, dh, action_magnitude)
+
         return state, reward, done, {
             "current": self.control_parameters["current"],
             "field": self.control_parameters["field"],
@@ -315,7 +306,7 @@ class SingleOscillatorEnv(gym.Env):
             "TimeLimit.truncated": truncated
         }
 
-    def simulate(self, dj, dh, dc, action_magnitude) -> Tuple[np.ndarray, float, bool, bool]:
+    def simulate(self, dj, dh, action_magnitude) -> Tuple[np.ndarray, float, bool, bool]:
         # reset the stack to preserve Markov assumption
         
         self.mtj.setLayerMagnetisation(
@@ -330,17 +321,16 @@ class SingleOscillatorEnv(gym.Env):
             self.int_time,
             self.int_time,
         )
-        feature = self.compute_features(dj, dh, dc)
+        feature = self.compute_features(dj, dh)
         fdiff = feature[-1]
         reward = 0
-
+        reward -= self.punish_reward
         if self.shape_reward:
-            shaping = -self.punish_reward - 0.1*np.clip(fdiff, 0, 10)
+            shaping = -1e-2*np.clip(fdiff, 0, 10)
             if self.prev_shaping is not None:
                 reward = shaping - self.prev_shaping
             self.prev_shaping = shaping
-        else:
-            reward = -self.punish_reward
+
         done, truncated = False, False
         f1 = self.hidden_state["f1"]
         # avoid low frequency
@@ -353,10 +343,33 @@ class SingleOscillatorEnv(gym.Env):
             reward = -self.finish_reward
             truncated = True
             done = True
-        feature = feature.astype(np.float32).squeeze()        
+        feature = feature.astype(np.float32).squeeze()   
+        feature = self.normalise_obs_space(feature)     
         return feature, reward, done, truncated
 
-    def compute_features(self, dj, dh, dc) -> np.ndarray:
+
+    def normalise_obs_space(self, obs):
+        return np.array([
+            2*(obs[0] - self.params["field"]["min"]) /
+           (self.params["field"]["max"] - self.params["field"]["min"]) - 1,
+            (obs[1] - self.params["current"]["min"]) /
+            2*(self.params["current"]["max"] - self.params["current"]["min"]
+             ) - 1,
+             np.clip(
+                    obs[2],
+                    -10, 10
+             )/10,
+            np.clip(
+                    obs[3],
+                    -10, 10
+                )/10,
+            2*(np.clip(obs[4], 0, MAX_FREQ)/MAX_FREQ) - 1,
+            2*(obs[4]/MAX_FREQ) - 1 ,
+            2*(obs[5]/MAX_FREQ) - 1 ,
+
+        ])
+
+    def compute_features(self, dj, dh) -> np.ndarray:
         log = self.mtj.getLog()
         # compute frequency difference
         tm = np.asarray(log['time'])
@@ -368,7 +381,13 @@ class SingleOscillatorEnv(gym.Env):
         freqs = fftfreq(len(R1), d=self.int_time)
         freqs = freqs[1:len(freqs) // 2]
         amp1 = amp1[1:len(amp1) // 2]
+
+        freq_indx = np.argwhere((freqs >= 0) & (freqs <= MAX_FREQ)).ravel()
+        freqs = freqs[freq_indx]
+        amp1 = amp1[freq_indx]
+
         amp1 = np.abs(amp1)
+
         idxfmax1 = np.argmax(amp1)
         fmax1 = freqs[idxfmax1]
 
@@ -389,18 +408,17 @@ class SingleOscillatorEnv(gym.Env):
             dfdh = der_fdiff / dh
         else:
             dfdh = 0
-        if dc > 0:
-            dfdc = der_fdiff / dc
-        else:
-            dfdc = 0
         # update hidden state
         self.hidden_state["f1"] = fmax1
-        return np.asarray([dfdj, dfdh, dfdc, df1,            
+        obs = np.asarray([
+            self.control_parameters["current"]/1e10,
+            self.control_parameters["field"]/1e3,
+            dfdj, dfdh, df1,            
                             fmax1 / 1e9,
             fdiff
         ],
                           dtype=np.float32).squeeze()
-
+        return obs
 
     def seed(self, seed=None):
         self.rng = np.random.default_rng(seed=seed)
@@ -408,26 +426,35 @@ class SingleOscillatorEnv(gym.Env):
     def reset(self, seed=None, options=None) -> np.ndarray:
         super().reset(seed=seed, options=options)
         self.counter = 0
-        # Msample = self.rng.choice(Ms1_range, p=self.probs)
-        # Ksample = self.rng.choice(Ku1_range, p=self.probs)
+        Msample = self.rng.choice(Ms1_range, p=self.probs)
+        Ksample = self.rng.choice(Ku1_range, p=self.probs)
 
         self.target_frequency = self.rng.uniform(low=2e9, high=8e9)
-
-        # opt_params2["Ms1"] = Msample
-        # opt_params2["Ku1"] = Ksample
-
+        MAX_FREQ = self.target_frequency*2
+        opt_params2["Ms1"] = Msample
+        opt_params2["Ku1"] = Ksample
+        self.hidden_params = opt_params2
 
         self.mtj = self.create(opt_params2)
+        # self.control_parameters = {
+        #     "field": self.params["field"]["min"],
+        #     "current": self.params["current"]["min"],
+        # }
         self.control_parameters = {
-            "field": self.params["field"]["min"],
-            "current": self.params["current"]["min"],
+            "field": self.rng.uniform(
+                
+                low=self.params["field"]["min"],
+                high=self.params["field"]["max"],
+            ),
+            "current": self.rng.uniform(
+                low=self.params["current"]["min"],
+                high=self.params["current"]["max"],
+            ),
         }
-
         self.hidden_state = {
             "f1": 0,
-            "f2": 0
         }
-        state, _, _, _ = self.simulate(0, 0, 0, 0)
+        state, _, _, _ = self.simulate(0, 0, 0)
         info = {
             "current": self.control_parameters["current"],
             "field": self.control_parameters["field"],
