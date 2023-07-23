@@ -1,11 +1,13 @@
 from cmtj import CVector, Junction, ScalarDriver, AxialDriver, Layer, Reference
 
-from cmtj.stack import SeriesStack
 from cmtj.utils import FieldScan
 from typing import Tuple, Union
-from scipy.fft import fft, fftfreq
+from utils import postprocess_fft
+from copy import deepcopy
 import numpy as np
 import gym
+import warnings
+
 """
 Actions: 
 - 0: do nothing (default -- not used)
@@ -27,7 +29,7 @@ class ActionSpace:
         0: "INCREASE_FIELD",
         1: "DECREASE_FIELD",
         2: "INCREASE_CURRENT",
-        3: "DECREASE_CURRENT"
+        3: "DECREASE_CURRENT",
     }
     INV_DCT = {v: k for k, v in DCT.items()}
 
@@ -43,84 +45,63 @@ class ActionSpace:
 
 
 opt_params = {
-    'Ku1': 312791.10180564417,
-    'Ku2': 6353651.15193675,
-    'Ms1': 0.9221300744291164,
-    'Ms2': 1.210681812625111
+    "Ku1": 312791.10180564417,
+    "Ku2": 6353651.15193675,
+    "Ms1": 0.9221300744291164,
+    "Ms2": 1.210681812625111,
 }
 opt_params2 = {
-    'Ku1': 312790.99780723354,
-    'Ku2': 6353651.226981871,
-    'Ms1': 1.0161865460682378,
-    'Ms2': 1.0155782937597275
+    "Ku1": 312790.99780723354,
+    "Ku2": 6353651.226981871,
+    "Ms1": 1.0161865460682378,
+    "Ms2": 1.0155782937597275,
 }
 
 
 N = 100
 Ms1_range = np.concatenate(
-    (np.linspace(0.9, opt_params["Ms1"],
-                 N), np.linspace(opt_params["Ms1"] + 0.01, 1.05
-                 , N)))
+    (
+        np.linspace(0.9, opt_params["Ms1"], N),
+        np.linspace(opt_params["Ms1"] + 0.01, 1.05, N),
+    )
+)
 Ku1_range = np.concatenate(
-    (np.linspace(0.3e6, opt_params["Ku1"],
-                 N), np.linspace(opt_params["Ku1"] + 0.05e6, 1.1e6, N)))
+    (
+        np.linspace(0.3e6, opt_params["Ku1"], N),
+        np.linspace(opt_params["Ku1"] + 0.05e6, 1.1e6, N),
+    )
+)
 
 ANGLE_DISC = 10
 CURRENT_DISC = 80
 FIELD_DISC = 80
 FREQ_DISC = 40
 PHASE_DISC = 60
-MAX_FREQ = 100e9
 MIN_FREQ = 0.1e9
 FFT_DISC = 50
 control_params = {
-    "fft_ampl": {
-        "min": 0,
-        "max": 1,
-        "disc": FFT_DISC
-    },
-    "fdiff": {
-        "min": 0,
-        "max": 10,
-        "disc": FREQ_DISC
-    },
-    "phase": {
-        "min": 0,
-        "max": 2 * np.pi,
-        "disc": PHASE_DISC
-    },
-    "frequency": {
-        "min": MIN_FREQ,
-        "max": MAX_FREQ,
-        "disc": FREQ_DISC
-    },
-    "angle": {
-        "min": 0,
-        "max": 360,
-        "disc": ANGLE_DISC
-    },
-    "current": {
-        "min": 2e10,  # e10
-        "max": 6e10,
-        "disc": CURRENT_DISC
-    },
-    "field": {
-        "min": 50e3,
-        "max": 850e3,
-        "disc": FIELD_DISC
-    }
+    "fft_ampl": {"min": 0, "max": 1, "disc": FFT_DISC},
+    "fdiff": {"min": 0, "max": 10, "disc": FREQ_DISC},
+    "phase": {"min": 0, "max": 2 * np.pi, "disc": PHASE_DISC},
+    "frequency": {"min": MIN_FREQ, "max": 100e9, "disc": FREQ_DISC},
+    "angle": {"min": 0, "max": 360, "disc": ANGLE_DISC},
+    "current": {"min": 2e10, "max": 6e10, "disc": CURRENT_DISC},
+    "field": {"min": 50e3, "max": 850e3, "disc": FIELD_DISC},
 }
 
 
 def create_bins(params: dict) -> dict:
     for k, v in params.items():
-        params[k]["bins"] = np.linspace(v["min"],
-                                        v["max"],
-                                        v["disc"],
-                                        endpoint=True)
+        params[k]["bins"] = np.linspace(v["min"], v["max"], v["disc"], endpoint=True)
         # enter increase value
         params[k]["inc"] = np.abs(params[k]["bins"][1] - params[k]["bins"][0])
     return params
+
+
+def reset_mtj(mtj):
+    mtj.setLayerMagnetisation("free", CVector(0.1, 0.1, 0.9))
+    mtj.setLayerMagnetisation("bottom", CVector(1.0, 0, 0))
+    mtj.clearLog()
 
 
 def create_junction(Ms1, Ms2, Ku1, Ku2):
@@ -129,35 +110,39 @@ def create_junction(Ms1, Ms2, Ku1, Ku2):
     thickness = 1.8e-9
     SLP = 0.69
     beta = np.sqrt(SLP)
-    spin_polarisation = 1.
+    spin_polarisation = 1.0
     r = 150e-9
     surf = r * r * np.pi
     demag = [CVector(0, 0, 0), CVector(0, 0, 0), CVector(0, 0, 1)]
     ### Create MTJ ###
-    l1 = Layer.createSTTLayer("free",
-                              mag=CVector(0.1, 0.1, .9),
-                              anis=CVector(0., 0.0, 1.),
-                              Ms=Ms1,
-                              thickness=thickness,
-                              cellSurface=surf,
-                              demagTensor=demag,
-                              damping=damping,
-                              SlonczewskiSpacerLayerParameter=SLP,
-                              beta=beta,
-                              spinPolarisation=spin_polarisation)
+    l1 = Layer.createSTTLayer(
+        "free",
+        mag=CVector(0.1, 0.1, 0.9),
+        anis=CVector(0.0, 0.0, 1.0),
+        Ms=Ms1,
+        thickness=thickness,
+        cellSurface=surf,
+        demagTensor=demag,
+        damping=damping,
+        SlonczewskiSpacerLayerParameter=SLP,
+        beta=beta,
+        spinPolarisation=spin_polarisation,
+    )
 
     # we use pinning layers for the bottom layer
-    l2 = Layer.createSTTLayer("bottom",
-                              mag=CVector(1., 0.0, 0.),
-                              anis=CVector(1., 0., 0.0),
-                              Ms=Ms2,
-                              thickness=thickness,
-                              cellSurface=surf,
-                              demagTensor=demag,
-                              damping=damping,
-                              SlonczewskiSpacerLayerParameter=SLP,
-                              beta=beta,
-                              spinPolarisation=spin_polarisation)
+    l2 = Layer.createSTTLayer(
+        "bottom",
+        mag=CVector(1.0, 0.0, 0.0),
+        anis=CVector(1.0, 0.0, 0.0),
+        Ms=Ms2,
+        thickness=thickness,
+        cellSurface=surf,
+        demagTensor=demag,
+        damping=damping,
+        SlonczewskiSpacerLayerParameter=SLP,
+        beta=beta,
+        spinPolarisation=spin_polarisation,
+    )
 
     l1.setReferenceLayer(
         Reference.top
@@ -168,21 +153,24 @@ def create_junction(Ms1, Ms2, Ku1, Ku2):
     j1.setLayerAlternativeSTT("all", True)
     j1.setLayerAnisotropyDriver("free", ScalarDriver.getConstantDriver(Ku1))
     j1.setLayerAnisotropyDriver("bottom", ScalarDriver.getConstantDriver(Ku2))
+    reset_mtj(j1)
     return j1
 
 
 class SingleOscillatorEnv(gym.Env):
-    def __init__(self,
-                 int_time: float = 1e-13,
-                 sim_time: float = 5e-9,
-                 fdiff_eps: float = 1e-3,
-                 max_steps: int = 300,
-                 shape_reward: bool = True,
-                 continuous_action: bool = False,
-                 seed = 42,
-                 fft_ratio = 0.1,
-                 tau: int = 30,
-                 encode: bool = False) -> None:
+    def __init__(
+        self,
+        int_time: float = 1e-13,
+        sim_time: float = 5e-9,
+        fdiff_eps: float = 0.1,
+        max_steps: int = 300,
+        shape_reward: bool = True,
+        discrete_action_agent: bool = False,
+        seed=42,
+        fft_ratio=0.1,
+        tau: int = 30,
+        max_frequency: float = 100e9,
+    ) -> None:
         super().__init__()
         self.rng = np.random.default_rng(seed=seed)
         self.sim_time = sim_time
@@ -199,45 +187,44 @@ class SingleOscillatorEnv(gym.Env):
             "field": self.params["field"]["min"],
             "current": 0,
         }
-        self.encode = encode
+
+        self.max_frequency = max_frequency
         self.mtj: Junction = create_junction(**opt_params)
         self.target_frequency = 0
         self.finish_reward = 100
         self.punish_reward = 1
         self.prev_shaping = None
         self.prev_fdiff = None
-        self.observation_space = gym.spaces.Box(low=-1,
-                                                high=1,
-                                                shape=(7, ),
-                                                dtype=np.float32)
+        self.observation_space = gym.spaces.Box(
+            low=-1, high=1, shape=(7,), dtype=np.float32
+        )
         probs_left = np.exp(-np.arange(0, N) / tau) / np.sum(
-                    np.exp(-np.arange(0, N) / tau)
-                )
+            np.exp(-np.arange(0, N) / tau)
+        )
         probs_right = np.exp(np.arange(0, N) / tau) / np.sum(
-                    np.exp(np.arange(0, N) / tau))
+            np.exp(np.arange(0, N) / tau)
+        )
         self.probs = np.concatenate((probs_left, probs_right))
         self.probs = self.probs / np.sum(self.probs)
-        self.continuous_action = continuous_action
-        if not continuous_action:
+        self.discrete_action_agent = discrete_action_agent
+        if discrete_action_agent:
             self.action_space = gym.spaces.Discrete(4)
         else:
             self.action_space = gym.spaces.Box(
-                low=-1,
-                high=1,
-                shape=(2, ),
-                dtype=np.float32)
+                low=-1, high=1, shape=(2,), dtype=np.float32
+            )
 
     def reward_range(self):
         return (self.punish_reward, self.finish_reward)
-    
 
     def unnormalise_action(self, action: np.ndarray) -> np.ndarray:
-        return np.asarray([
-            self.params["field"]["min"] +
-            action[0] * self.params["field"]["inc"],
-            self.params["current"]["min"] +
-            action[1] * self.params["current"]["inc"]
-        ])
+        return np.asarray(
+            [
+                self.params["field"]["min"] + action[0] * self.params["field"]["inc"],
+                self.params["current"]["min"]
+                + action[1] * self.params["current"]["inc"],
+            ]
+        )
 
     def create(self, opt_params_loc) -> Junction:
         j1 = create_junction(**opt_params_loc)
@@ -245,179 +232,207 @@ class SingleOscillatorEnv(gym.Env):
 
     def clip_params(self, params: dict) -> dict:
         for k, v in params.items():
-            params[k] = np.clip(v, self.params[k]["min"],
-                                self.params[k]["max"])
+            params[k] = np.clip(v, self.params[k]["min"], self.params[k]["max"])
         return params
 
-    def step(self, action: Union[np.ndarray, int]) -> Tuple[np.ndarray, float, 
-                                                            bool , dict]:
-        self.counter += 1
-        action_magnitude = 1
-        if self.continuous_action:
-            # check if action is normalised
-            assert np.logical_and(action >= -1, action <= 1).all()
-            action_magnitude = np.power(action + 1, 2).sum()
-            action = self.unnormalise_action(action)
-            dh = action[0] - self.control_parameters["field"]
-            dj = action[1] - self.control_parameters["current"]
-            self.control_parameters["field"] = action[0]
-            self.control_parameters["current"] = action[1]
+    def continuous_action(self, action):
+        assert np.logical_and(action >= -1, action <= 1).all()
+        action = self.unnormalise_action(action)
+        dh = action[0] - self.control_parameters["field"]
+        dj = action[1] - self.control_parameters["current"]
+        self.control_parameters["field"] = action[0]
+        self.control_parameters["current"] = action[1]
+        return dh, dj
+
+    def discrete_action(self, action):
+        dj, dh = 0, 0
+        prev_params = deepcopy(self.control_parameters)
+        if action == ActionSpace.INCREASE_CURRENT:
+            self.control_parameters["current"] += self.params["current"]["inc"]
+        elif action == ActionSpace.DECREASE_CURRENT:
+            self.control_parameters["current"] -= self.params["current"]["inc"]
+        elif action == ActionSpace.INCREASE_FIELD:
+            self.control_parameters["field"] += self.params["field"]["inc"]
+        elif action == ActionSpace.DECREASE_FIELD:
+            self.control_parameters["field"] -= self.params["field"]["inc"]
         else:
-            dj, dh = 0, 0
-            if action == ActionSpace.INCREASE_CURRENT:
-                self.control_parameters["current"] += self.params["current"][
-                    "inc"]
-                dj = self.params["current"]["inc"]
-            elif action == ActionSpace.DECREASE_CURRENT:
-                self.control_parameters["current"] -= self.params["current"][
-                    "inc"]
-                dj = -self.params["current"]["inc"]
-            elif action == ActionSpace.INCREASE_FIELD:
-                self.control_parameters["field"] += self.params["field"]["inc"]
-                dh = self.params["field"]["inc"]
-            elif action == ActionSpace.DECREASE_FIELD:
-                self.control_parameters["field"] -= self.params["field"]["inc"]
-                dh = -self.params["field"]["inc"]
-            else:
-                raise ValueError(f"Action not defined: {action}")
-            self.control_parameters = self.clip_params(self.control_parameters)
+            raise ValueError(f"Action not defined: {action}")
+        self.control_parameters = self.clip_params(self.control_parameters)
+        dh = self.control_parameters["field"] - prev_params["field"]
+        dj = self.control_parameters["current"] - prev_params["current"]
+        return dh, dj
+
+    def step(
+        self, action: Union[np.ndarray, int]
+    ) -> Tuple[np.ndarray, float, bool, dict]:
+        self.counter += 1
+        if not self.discrete_action_agent:
+            # check if action is normalised
+            dh, dj = self.continuous_action(action)
+        else:
+            dh, dj = self.discrete_action(action)
 
         self.mtj.setLayerCurrentDriver(
-            "all",
-            ScalarDriver.getConstantDriver(
-                -self.control_parameters["current"]))
-        H = FieldScan.angle2vector(theta=15,
-                                   phi=90,
-                                   amplitude=self.control_parameters["field"])
+            "all", ScalarDriver.getConstantDriver(-self.control_parameters["current"])
+        )
+        H = FieldScan.angle2vector(
+            theta=15, phi=90, amplitude=self.control_parameters["field"]
+        )
         self.mtj.setLayerExternalFieldDriver(
             "all",
             AxialDriver(
                 ScalarDriver.getConstantDriver(H.x),
                 ScalarDriver.getConstantDriver(H.y),
                 ScalarDriver.getConstantDriver(H.z),
-            ))
-        state, reward, done, truncated = self.simulate(dj, dh, action_magnitude)
+            ),
+        )
+        state, reward, done, truncated = self.simulate(dj, dh)
 
-        return state, reward, done, {
-            "current": self.control_parameters["current"],
-            "field": self.control_parameters["field"],
-            "fdiff": self.hidden_state["fdiff"],
-            "is_success": done and not truncated,
-            "TimeLimit.truncated": truncated
-        }
+        return (
+            state,
+            reward,
+            done,
+            {
+                "current": self.control_parameters["current"],
+                "field": self.control_parameters["field"],
+                "fdiff": self.hidden_state["fdiff"],
+                "is_success": done and not truncated,
+                "TimeLimit.truncated": truncated,
+            },
+        )
 
-    def simulate(self, dj, dh, action_magnitude) -> Tuple[np.ndarray, float, bool, bool]:
+    def simulate(self, dj, dh) -> Tuple[np.ndarray, float, bool, bool]:
         # reset the stack to preserve Markov assumption
-        
-        self.mtj.setLayerMagnetisation(
-                "free", CVector(0.1, 0.1, .9)
-            )
-        self.mtj.setLayerMagnetisation(
-                 "bottom", CVector(1., 0, 0)
-            )
-        self.mtj.clearLog()
+        reset_mtj(mtj=self.mtj)
         self.mtj.runSimulation(
             self.sim_time,
             self.int_time,
             self.int_time,
         )
-        feature = self.compute_features(dj, dh)
-        fdiff = feature[-1]
+        obs = self.compute_observation(dj, dh)
+
+        done, truncated = False, False
+        f1 = self.hidden_state["f1"] / 1e9
+        fdiff = self.hidden_state["fdiff"] / 1e9
         reward = 0
         reward -= self.punish_reward
         if self.shape_reward:
-            shaping = -1e-2*np.clip(fdiff, 0, 10)
+            shaping = -1e-2 * np.clip(fdiff, 0, 10)
             if self.prev_shaping is not None:
                 reward = shaping - self.prev_shaping
             self.prev_shaping = shaping
 
-        done, truncated = False, False
-        f1 = self.hidden_state["f1"]
         # avoid low frequency
         if f1 < self.fdiff_eps:
-            reward = -10*self.punish_reward
+            reward = -10 * self.punish_reward
         if fdiff <= self.fdiff_eps:
             reward = self.finish_reward
             done = True
         if self.counter >= self.max_steps:
-            reward = -self.finish_reward
+            reward = -self.finish_reward * 2
             truncated = True
             done = True
-        feature = feature.astype(np.float32).squeeze()   
-        feature = self.normalise_obs_space(feature)     
-        return feature, reward, done, truncated
+        return obs, reward, done, truncated
 
+    def _min_max_normalise(self, x, min_val, max_val):
+        return (2 * (x - min_val) / (max_val - min_val)) - 1
+
+    def _nonegative_max_normalise(self, x, max_val):
+        """
+        Preserves the scale better than _min_max_normalise
+        """
+        return (2 * np.clip(x, 0, max_val) / max_val) - 1
 
     def normalise_obs_space(self, obs):
-        return np.array([
-            2*(obs[0] - self.params["field"]["min"]) /
-           (self.params["field"]["max"] - self.params["field"]["min"]) - 1,
-            (obs[1] - self.params["current"]["min"]) /
-            2*(self.params["current"]["max"] - self.params["current"]["min"]
-             ) - 1,
-             np.clip(
-                    obs[2],
-                    -10, 10
-             )/10,
-            np.clip(
-                    obs[3],
-                    -10, 10
-                )/10,
-            2*(np.clip(obs[4], 0, MAX_FREQ)/MAX_FREQ) - 1,
-            2*(obs[4]/MAX_FREQ) - 1 ,
-            2*(obs[5]/MAX_FREQ) - 1 ,
+        """Normalises the observation space to [-1, 1].
+        Observation is:
+        [
+            0: self.control_parameters["current"] / 1e10,
+            1: self.control_parameters["field"] / 1e3,
+            2: dfdj,
+            3: dfdh,
+            4: df1,
+            5: fmax1,
+            6: fdiff
+        ]
 
-        ])
+        e.g.
+        dfdj  -- (0, max_freq)/(min_current, max_current)
+            min_value: 0/max_current
+            max_value: max_freq/min_current
+        dfdh  -- (0, max_freq)/(min_field, max_field)
+            min_value: 0/max_field
+            max_value: max_freq/min_field
+        df1   -- (0, max_freq)/(0, max_freq)
+            min_value: 0/max_freq
+            max_value: max_freq/max_freq
+        """
+        obs_normed = np.array(
+            [
+                self._min_max_normalise(
+                    obs[0], self.params["field"]["min"], self.params["field"]["max"]
+                ),
+                self._min_max_normalise(
+                    obs[1], self.params["current"]["min"], self.params["current"]["max"]
+                ),
+                self._nonegative_max_normalise(
+                    obs[2], self.max_frequency / self.params["current"]["min"]
+                ),
+                self._nonegative_max_normalise(
+                    obs[3], self.max_frequency / self.params["field"]["min"]
+                ),
+                self._nonegative_max_normalise(obs[4], self.max_frequency),
+                self._nonegative_max_normalise(obs[5], self.max_frequency),
+                self._nonegative_max_normalise(obs[6], self.max_frequency),
+            ]
+        )
+        assert np.all(obs_normed <= 1) and np.all(obs_normed >= -1)
+        obs_normed = obs_normed.astype(np.float32).squeeze()
+        obs_normed = self.normalise_obs_space(obs_normed)
+        return obs_normed
 
-    def compute_features(self, dj, dh) -> np.ndarray:
+    def compute_observation(self, dj, dh) -> np.ndarray:
         log = self.mtj.getLog()
         # compute frequency difference
-        tm = np.asarray(log['time'])
+        tm = np.asarray(log["time"])
 
-        tm_indx = np.argwhere((tm >= self.start_time)
-                              & (tm <= self.sim_time)).ravel()
+        tm_indx = np.argwhere((tm >= self.start_time) & (tm <= self.sim_time)).ravel()
         R1 = np.asarray(log["R_free_bottom"])[tm_indx]
-        amp1 = fft(R1)
-        freqs = fftfreq(len(R1), d=self.int_time)
-        freqs = freqs[1:len(freqs) // 2]
-        amp1 = amp1[1:len(amp1) // 2]
 
-        freq_indx = np.argwhere((freqs >= 0) & (freqs <= MAX_FREQ)).ravel()
+        amp1, freqs = postprocess_fft(R1, dt=self.int_time)
+        freq_indx = np.argwhere((freqs >= 0) & (freqs <= self.max_frequency)).ravel()
         freqs = freqs[freq_indx]
         amp1 = amp1[freq_indx]
-
         amp1 = np.abs(amp1)
+        fmax1 = freqs[np.argmax(amp1)]
 
-        idxfmax1 = np.argmax(amp1)
-        fmax1 = freqs[idxfmax1]
-
-        fdiff = (abs(fmax1 - self.target_frequency) / 1e9)
+        fdiff = abs(fmax1 - self.target_frequency)
         der_fdiff = 0
         if self.prev_fdiff is not None:
             der_fdiff = fdiff - self.prev_fdiff
         self.prev_fdiff = fdiff
-        self.hidden_state["fdiff"] = fdiff
 
         # compute the derivatves of f/dj and f/dH
-        df1 = abs(fmax1 - self.hidden_state["f1"])/1e9
-        if dj > 0:
-            dfdj = der_fdiff/ dj
-        else:
-            dfdj = 0
-        if dh > 0:
-            dfdh = der_fdiff / dh
-        else:
-            dfdh = 0
+        df1 = abs(fmax1 - self.hidden_state["f1"])
+
+        dfdj = der_fdiff / dj if dj != 0 else 0
+        dfdh = der_fdiff / dh if dh != 0 else 0
+
         # update hidden state
+        self.hidden_state["fdiff"] = fdiff
         self.hidden_state["f1"] = fmax1
-        obs = np.asarray([
-            self.control_parameters["current"]/1e10,
-            self.control_parameters["field"]/1e3,
-            dfdj, dfdh, df1,            
-                            fmax1 / 1e9,
-            fdiff
-        ],
-                          dtype=np.float32).squeeze()
+        obs = np.asarray(
+            [
+                self.control_parameters["current"],
+                self.control_parameters["field"],
+                dfdj,
+                dfdh,
+                df1,
+                fmax1,
+                fdiff,
+            ],
+            dtype=np.float32,
+        ).squeeze()
         return obs
 
     def seed(self, seed=None):
@@ -429,20 +444,16 @@ class SingleOscillatorEnv(gym.Env):
         Msample = self.rng.choice(Ms1_range, p=self.probs)
         Ksample = self.rng.choice(Ku1_range, p=self.probs)
 
-        self.target_frequency = self.rng.uniform(low=2e9, high=8e9)
-        MAX_FREQ = self.target_frequency*2
+        self.target_frequency = self.rng.uniform(low=2e9, high=10e9)
+        self.max_frequency = self.target_frequency * 1.9
         opt_params2["Ms1"] = Msample
         opt_params2["Ku1"] = Ksample
         self.hidden_params = opt_params2
 
         self.mtj = self.create(opt_params2)
-        # self.control_parameters = {
-        #     "field": self.params["field"]["min"],
-        #     "current": self.params["current"]["min"],
-        # }
+
         self.control_parameters = {
             "field": self.rng.uniform(
-                
                 low=self.params["field"]["min"],
                 high=self.params["field"]["max"],
             ),
@@ -454,13 +465,15 @@ class SingleOscillatorEnv(gym.Env):
         self.hidden_state = {
             "f1": 0,
         }
-        state, _, _, _ = self.simulate(0, 0, 0)
+        obs, _, done, truncated = self.simulate(0, 0)
+        if done or truncated:
+            warnings.warn("Reset simulation failed: done or truncated")
         info = {
             "current": self.control_parameters["current"],
             "field": self.control_parameters["field"],
             "fdiff": self.hidden_state["fdiff"],
         }
-        return state
+        return obs
 
 
 if __name__ == "__main__":
