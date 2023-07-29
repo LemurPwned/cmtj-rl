@@ -62,19 +62,19 @@ N = 100
 Ms1_range = np.concatenate(
     (
         np.linspace(0.9, opt_params["Ms1"], N),
-        np.linspace(opt_params["Ms1"] + 0.01, 1.05, N),
+        np.linspace(opt_params["Ms1"] + 0.005, 0.98, N),
     )
 )
 Ku1_range = np.concatenate(
     (
         np.linspace(0.3e6, opt_params["Ku1"], N),
-        np.linspace(opt_params["Ku1"] + 0.05e6, 1.1e6, N),
+        np.linspace(opt_params["Ku1"] + 0.01e6, 0.45e6, N),
     )
 )
 
 ANGLE_DISC = 10
-CURRENT_DISC = 80
-FIELD_DISC = 80
+CURRENT_DISC = 100
+FIELD_DISC = 100
 FREQ_DISC = 40
 PHASE_DISC = 60
 MIN_FREQ = 0.1e9
@@ -85,8 +85,8 @@ control_params = {
     "phase": {"min": 0, "max": 2 * np.pi, "disc": PHASE_DISC},
     "frequency": {"min": MIN_FREQ, "max": 100e9, "disc": FREQ_DISC},
     "angle": {"min": 0, "max": 360, "disc": ANGLE_DISC},
-    "current": {"min": 2e10, "max": 6e10, "disc": CURRENT_DISC},
-    "field": {"min": 50e3, "max": 850e3, "disc": FIELD_DISC},
+    "current": {"min": 2e10, "max": 15e10, "disc": CURRENT_DISC},
+    "field": {"min": 50e3, "max": 1500e3, "disc": FIELD_DISC},
 }
 
 
@@ -218,11 +218,19 @@ class SingleOscillatorEnv(gym.Env):
         return (self.punish_reward, self.finish_reward)
 
     def unnormalise_action(self, action: np.ndarray) -> np.ndarray:
+        """
+        For continuous actions:
+        0 - field
+        1 - current
+        """
+        real_action = (action + 1) / 2
         return np.asarray(
             [
-                self.params["field"]["min"] + action[0] * self.params["field"]["inc"],
-                self.params["current"]["min"]
-                + action[1] * self.params["current"]["inc"],
+                self.params["field"]["min"]
+                + real_action[0]
+                * (self.params["field"]["max"] - self.params["field"]["min"]),
+                real_action[1]
+                * (self.params["current"]["max"] - self.params["current"]["min"]),
             ]
         )
 
@@ -236,6 +244,11 @@ class SingleOscillatorEnv(gym.Env):
         return params
 
     def continuous_action(self, action):
+        """
+        For continuous actions:
+        0 - field
+        1 - current
+        """
         assert np.logical_and(action >= -1, action <= 1).all()
         action = self.unnormalise_action(action)
         dh = action[0] - self.control_parameters["field"]
@@ -271,21 +284,7 @@ class SingleOscillatorEnv(gym.Env):
             dh, dj = self.continuous_action(action)
         else:
             dh, dj = self.discrete_action(action)
-
-        self.mtj.setLayerCurrentDriver(
-            "all", ScalarDriver.getConstantDriver(-self.control_parameters["current"])
-        )
-        H = FieldScan.angle2vector(
-            theta=15, phi=90, amplitude=self.control_parameters["field"]
-        )
-        self.mtj.setLayerExternalFieldDriver(
-            "all",
-            AxialDriver(
-                ScalarDriver.getConstantDriver(H.x),
-                ScalarDriver.getConstantDriver(H.y),
-                ScalarDriver.getConstantDriver(H.z),
-            ),
-        )
+        self.set_field_current()
         state, reward, done, truncated = self.simulate(dj, dh)
 
         return (
@@ -299,6 +298,22 @@ class SingleOscillatorEnv(gym.Env):
                 "is_success": done and not truncated,
                 "TimeLimit.truncated": truncated,
             },
+        )
+
+    def set_field_current(self):
+        self.mtj.setLayerCurrentDriver(
+            "all", ScalarDriver.getConstantDriver(-self.control_parameters["current"])
+        )
+        H = FieldScan.angle2vector(
+            theta=15, phi=90, amplitude=self.control_parameters["field"]
+        )
+        self.mtj.setLayerExternalFieldDriver(
+            "all",
+            AxialDriver(
+                ScalarDriver.getConstantDriver(H.x),
+                ScalarDriver.getConstantDriver(H.y),
+                ScalarDriver.getConstantDriver(H.z),
+            ),
         )
 
     def simulate(self, dj, dh) -> Tuple[np.ndarray, float, bool, bool]:
@@ -335,7 +350,7 @@ class SingleOscillatorEnv(gym.Env):
         return obs, reward, done, truncated
 
     def _min_max_normalise(self, x, min_val, max_val):
-        return (2 * (x - min_val) / (max_val - min_val)) - 1
+        return (2 * (np.clip(x, min_val, max_val) - min_val) / (max_val - min_val)) - 1
 
     def _nonegative_max_normalise(self, x, max_val):
         """
@@ -347,8 +362,8 @@ class SingleOscillatorEnv(gym.Env):
         """Normalises the observation space to [-1, 1].
         Observation is:
         [
-            0: self.control_parameters["current"] / 1e10,
-            1: self.control_parameters["field"] / 1e3,
+            0: self.control_parameters["current"],
+            1: self.control_parameters["field"],
             2: dfdj,
             3: dfdh,
             4: df1,
@@ -388,8 +403,36 @@ class SingleOscillatorEnv(gym.Env):
         )
         assert np.all(obs_normed <= 1) and np.all(obs_normed >= -1)
         obs_normed = obs_normed.astype(np.float32).squeeze()
-        obs_normed = self.normalise_obs_space(obs_normed)
         return obs_normed
+
+    def _min_max_unnormalise(self, x, min_val, max_val):
+        return (x + 1) * (max_val - min_val) / 2 + min_val
+
+    def _nonegative_max_unnormalise(self, x, max_val):
+        return (x + 1) * max_val / 2
+
+    def unnormalise_obs_space(self, obs):
+        obs = np.array(
+            [
+                self._min_max_unnormalise(
+                    obs[0], self.params["field"]["min"], self.params["field"]["max"]
+                ),
+                self._min_max_unnormalise(
+                    obs[1], self.params["current"]["min"], self.params["current"]["max"]
+                ),
+                self._nonegative_max_unnormalise(
+                    obs[2], self.max_frequency / self.params["current"]["min"]
+                ),
+                self._nonegative_max_unnormalise(
+                    obs[3], self.max_frequency / self.params["field"]["min"]
+                ),
+                self._nonegative_max_unnormalise(obs[4], self.max_frequency),
+                self._nonegative_max_unnormalise(obs[5], self.max_frequency),
+                self._nonegative_max_unnormalise(obs[6], self.max_frequency),
+            ]
+        )
+        obs = obs.astype(np.float32).squeeze()
+        return obs
 
     def compute_observation(self, dj, dh) -> np.ndarray:
         log = self.mtj.getLog()
@@ -423,8 +466,8 @@ class SingleOscillatorEnv(gym.Env):
         self.hidden_state["f1"] = fmax1
         obs = np.asarray(
             [
-                self.control_parameters["current"],
                 self.control_parameters["field"],
+                self.control_parameters["current"],
                 dfdj,
                 dfdh,
                 df1,
@@ -433,6 +476,7 @@ class SingleOscillatorEnv(gym.Env):
             ],
             dtype=np.float32,
         ).squeeze()
+        obs = self.normalise_obs_space(obs)
         return obs
 
     def seed(self, seed=None):
@@ -443,14 +487,15 @@ class SingleOscillatorEnv(gym.Env):
         self.counter = 0
         Msample = self.rng.choice(Ms1_range, p=self.probs)
         Ksample = self.rng.choice(Ku1_range, p=self.probs)
-
-        self.target_frequency = self.rng.uniform(low=2e9, high=10e9)
+        # maybe go from 10 to 25
+        # self.target_frequency = self.rng.uniform(low=2e9, high=10e9)
+        self.target_frequency = self.rng.uniform(low=8e9, high=28e9)
         self.max_frequency = self.target_frequency * 1.9
-        opt_params2["Ms1"] = Msample
-        opt_params2["Ku1"] = Ksample
         self.hidden_params = opt_params2
+        self.hidden_params["Ms1"] = Msample
+        self.hidden_params["Ku1"] = Ksample
 
-        self.mtj = self.create(opt_params2)
+        self.mtj = self.create(self.hidden_params)
 
         self.control_parameters = {
             "field": self.rng.uniform(
@@ -465,6 +510,7 @@ class SingleOscillatorEnv(gym.Env):
         self.hidden_state = {
             "f1": 0,
         }
+        self.set_field_current()
         obs, _, done, truncated = self.simulate(0, 0)
         if done or truncated:
             warnings.warn("Reset simulation failed: done or truncated")
