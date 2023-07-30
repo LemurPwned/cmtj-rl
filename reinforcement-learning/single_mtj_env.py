@@ -286,6 +286,8 @@ class SingleOscillatorEnv(gym.Env):
             dh, dj = self.discrete_action(action)
         self.set_field_current()
         state, reward, done, truncated = self.simulate(dj, dh)
+        if not self.discrete_action_agent:
+            reward -= 2 * (action[0] ** 2).sum()
 
         return (
             state,
