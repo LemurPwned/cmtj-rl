@@ -2,7 +2,7 @@ from cmtj import CVector, Junction, ScalarDriver, AxialDriver, Layer, Reference
 
 from cmtj.utils import FieldScan
 from typing import Tuple, Union
-from utils import postprocess_fft
+from utils import postprocess_log
 from copy import deepcopy
 import numpy as np
 import gym
@@ -25,6 +25,8 @@ class ActionSpace:
     DECREASE_FIELD = 1
     INCREASE_CURRENT = 2
     DECREASE_CURRENT = 3
+    INCREASE_COUPLING = 4
+    DECREASE_COUPLING = 5
     DCT = {
         0: "INCREASE_FIELD",
         1: "DECREASE_FIELD",
@@ -80,11 +82,6 @@ PHASE_DISC = 60
 MIN_FREQ = 0.1e9
 FFT_DISC = 50
 control_params = {
-    "fft_ampl": {"min": 0, "max": 1, "disc": FFT_DISC},
-    "fdiff": {"min": 0, "max": 10, "disc": FREQ_DISC},
-    "phase": {"min": 0, "max": 2 * np.pi, "disc": PHASE_DISC},
-    "frequency": {"min": MIN_FREQ, "max": 100e9, "disc": FREQ_DISC},
-    "angle": {"min": 0, "max": 360, "disc": ANGLE_DISC},
     "current": {"min": 2e10, "max": 15e10, "disc": CURRENT_DISC},
     "field": {"min": 50e3, "max": 1500e3, "disc": FIELD_DISC},
 }
@@ -439,18 +436,9 @@ class SingleOscillatorEnv(gym.Env):
     def compute_observation(self, dj, dh) -> np.ndarray:
         log = self.mtj.getLog()
         # compute frequency difference
-        tm = np.asarray(log["time"])
-
-        tm_indx = np.argwhere((tm >= self.start_time) & (tm <= self.sim_time)).ravel()
-        R1 = np.asarray(log["R_free_bottom"])[tm_indx]
-
-        amp1, freqs = postprocess_fft(R1, dt=self.int_time)
-        freq_indx = np.argwhere((freqs >= 0) & (freqs <= self.max_frequency)).ravel()
-        freqs = freqs[freq_indx]
-        amp1 = amp1[freq_indx]
-        amp1 = np.abs(amp1)
-        fmax1 = freqs[np.argmax(amp1)]
-
+        _, fmax1, _ = postprocess_log(
+            log, self.start_time, self.int_time, self.max_frequency
+        )
         fdiff = abs(fmax1 - self.target_frequency)
         der_fdiff = 0
         if self.prev_fdiff is not None:

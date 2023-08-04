@@ -3,7 +3,10 @@ import numpy as np
 
 
 def qfactor_reward(freqs, amps, q_weight=1, qmax_log=15):
-    q, _, _ = compute_qfactor(freqs=freqs, amps=amps)
+    try:
+        q, _, _ = compute_qfactor(freqs=freqs, amps=amps)
+    except RuntimeError:
+       return 0
     q = np.clip(np.log(q), 0, qmax_log) / qmax_log
     return q * q_weight
 

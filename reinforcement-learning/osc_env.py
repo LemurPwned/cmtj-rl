@@ -1,5 +1,5 @@
 from cmtj import CVector, Junction, ScalarDriver, AxialDriver, Layer, Reference
-
+from single_mtj_env import SingleOscillatorEnv
 from cmtj.stack import SeriesStack
 from cmtj.utils import FieldScan
 from typing import Tuple, Union
