@@ -10,13 +10,14 @@ import warnings
 
 """
 Actions: 
-- 0: do nothing (default -- not used)
-- 1: increase coupling strength, 
-- 2: decrase coupling strength, 
-- 3: increase external field,
-- 4: decrease external field
-- 5: increase current density
-- 6: decrease current density
+- 0: increase external field,
+- 1: decrease external field,
+- 2: increase current density
+- 3: decrease current density
+- 4: increase theta 
+- 5: decrease theta
+- 6: increase phi
+- 7: decrease phi
 """
 
 
@@ -74,7 +75,7 @@ Ku1_range = np.concatenate(
     )
 )
 
-ANGLE_DISC = 10
+ANGLE_DISC = 100
 CURRENT_DISC = 100
 FIELD_DISC = 100
 FREQ_DISC = 40
@@ -84,6 +85,16 @@ FFT_DISC = 50
 control_params = {
     "current": {"min": 2e10, "max": 15e10, "disc": CURRENT_DISC},
     "field": {"min": 50e3, "max": 1500e3, "disc": FIELD_DISC},
+    "theta": {
+        "min": 0,
+        "max": 90,
+        "disc": ANGLE_DISC,
+    },
+    "phi": {
+        "min": 0,
+        "max": 90,
+        "disc": ANGLE_DISC,
+    },
 }
 
 
@@ -183,6 +194,8 @@ class SingleOscillatorEnv(gym.Env):
         self.control_parameters = {
             "field": self.params["field"]["min"],
             "current": 0,
+            "theta": 0,
+            "phi": 0,
         }
 
         self.max_frequency = max_frequency
@@ -193,7 +206,7 @@ class SingleOscillatorEnv(gym.Env):
         self.prev_shaping = None
         self.prev_fdiff = None
         self.observation_space = gym.spaces.Box(
-            low=-1, high=1, shape=(7,), dtype=np.float32
+            low=-1, high=1, shape=(9,), dtype=np.float32
         )
         probs_left = np.exp(-np.arange(0, N) / tau) / np.sum(
             np.exp(-np.arange(0, N) / tau)
@@ -208,26 +221,38 @@ class SingleOscillatorEnv(gym.Env):
             self.action_space = gym.spaces.Discrete(4)
         else:
             self.action_space = gym.spaces.Box(
-                low=-1, high=1, shape=(2,), dtype=np.float32
+                low=-1, high=1, shape=(4,), dtype=np.float32
             )
 
     def reward_range(self):
         return (self.punish_reward, self.finish_reward)
+
+    def _unnormalise_action_param(self, action: np.ndarray, param: str) -> np.ndarray:
+        """
+        For continuous actions:
+        0 - field
+        1 - current
+        2 - theta
+        3 - phi
+        """
+        real_action = (action + 1) / 2
+        return self.params[param]["min"] + real_action * (
+            self.params[param]["max"] - self.params[param]["min"]
+        )
 
     def unnormalise_action(self, action: np.ndarray) -> np.ndarray:
         """
         For continuous actions:
         0 - field
         1 - current
+        2 - coupling
         """
-        real_action = (action + 1) / 2
         return np.asarray(
             [
-                self.params["field"]["min"]
-                + real_action[0]
-                * (self.params["field"]["max"] - self.params["field"]["min"]),
-                real_action[1]
-                * (self.params["current"]["max"] - self.params["current"]["min"]),
+                self._unnormalise_action_param(action[0], "field"),
+                self._unnormalise_action_param(action[1], "current"),
+                self._unnormalise_action_param(action[2], "theta"),
+                self._unnormalise_action_param(action[3], "phi"),
             ]
         )
 
@@ -241,17 +266,14 @@ class SingleOscillatorEnv(gym.Env):
         return params
 
     def continuous_action(self, action):
-        """
-        For continuous actions:
-        0 - field
-        1 - current
-        """
         assert np.logical_and(action >= -1, action <= 1).all()
         action = self.unnormalise_action(action)
         dh = action[0] - self.control_parameters["field"]
         dj = action[1] - self.control_parameters["current"]
         self.control_parameters["field"] = action[0]
         self.control_parameters["current"] = action[1]
+        self.control_parameters["theta"] = action[2]
+        self.control_parameters["phi"] = action[3]
         return dh, dj
 
     def discrete_action(self, action):
@@ -304,7 +326,9 @@ class SingleOscillatorEnv(gym.Env):
             "all", ScalarDriver.getConstantDriver(-self.control_parameters["current"])
         )
         H = FieldScan.angle2vector(
-            theta=15, phi=90, amplitude=self.control_parameters["field"]
+            theta=self.control_parameters["theta"],
+            phi=self.control_parameters["phi"],
+            amplitude=self.control_parameters["field"],
         )
         self.mtj.setLayerExternalFieldDriver(
             "all",
@@ -363,11 +387,13 @@ class SingleOscillatorEnv(gym.Env):
         [
             0: self.control_parameters["current"],
             1: self.control_parameters["field"],
-            2: dfdj,
-            3: dfdh,
-            4: df1,
-            5: fmax1,
-            6: fdiff
+            2: self.control_parameters["theta"],
+            3: self.control_parameters["phi"],
+            4: dfdj,
+            5: dfdh,
+            6: df1,
+            7: fmax1,
+            8: fdiff
         ]
 
         e.g.
@@ -389,15 +415,21 @@ class SingleOscillatorEnv(gym.Env):
                 self._min_max_normalise(
                     obs[1], self.params["current"]["min"], self.params["current"]["max"]
                 ),
-                self._nonegative_max_normalise(
-                    obs[2], self.max_frequency / self.params["current"]["min"]
+                self._min_max_normalise(
+                    obs[2], self.params["theta"]["min"], self.params["theta"]["max"]
+                ),
+                self._min_max_normalise(
+                    obs[3], self.params["phi"]["min"], self.params["phi"]["max"]
                 ),
                 self._nonegative_max_normalise(
-                    obs[3], self.max_frequency / self.params["field"]["min"]
+                    obs[4], self.max_frequency / self.params["current"]["min"]
                 ),
-                self._nonegative_max_normalise(obs[4], self.max_frequency),
-                self._nonegative_max_normalise(obs[5], self.max_frequency),
+                self._nonegative_max_normalise(
+                    obs[5], self.max_frequency / self.params["field"]["min"]
+                ),
                 self._nonegative_max_normalise(obs[6], self.max_frequency),
+                self._nonegative_max_normalise(obs[7], self.max_frequency),
+                self._nonegative_max_normalise(obs[8], self.max_frequency),
             ]
         )
         assert np.all(obs_normed <= 1) and np.all(obs_normed >= -1)
@@ -418,6 +450,12 @@ class SingleOscillatorEnv(gym.Env):
                 ),
                 self._min_max_unnormalise(
                     obs[1], self.params["current"]["min"], self.params["current"]["max"]
+                ),
+                self._min_max_unnormalise(
+                    obs[2], self.params["theta"]["min"], self.params["theta"]["max"]
+                ),
+                self._min_max_unnormalise(
+                    obs[3], self.params["phi"]["min"], self.params["phi"]["max"]
                 ),
                 self._nonegative_max_unnormalise(
                     obs[2], self.max_frequency / self.params["current"]["min"]
@@ -458,6 +496,8 @@ class SingleOscillatorEnv(gym.Env):
             [
                 self.control_parameters["field"],
                 self.control_parameters["current"],
+                self.control_parameters["theta"],
+                self.control_parameters["phi"],
                 dfdj,
                 dfdh,
                 df1,
@@ -475,8 +515,8 @@ class SingleOscillatorEnv(gym.Env):
     def reset(self, seed=None, options=None) -> np.ndarray:
         super().reset(seed=seed, options=options)
         self.counter = 0
-        Msample = self.rng.choice(Ms1_range, p=self.probs)
-        Ksample = self.rng.choice(Ku1_range, p=self.probs)
+        Msample = self.rng.choice(Ms1_range)
+        Ksample = self.rng.choice(Ku1_range)
         # maybe go from 10 to 25
         # self.target_frequency = self.rng.uniform(low=2e9, high=10e9)
         self.target_frequency = self.rng.uniform(low=8e9, high=28e9)
@@ -495,6 +535,14 @@ class SingleOscillatorEnv(gym.Env):
             "current": self.rng.uniform(
                 low=self.params["current"]["min"],
                 high=self.params["current"]["max"],
+            ),
+            "theta": self.rng.uniform(
+                low=self.params["theta"]["min"],
+                high=self.params["theta"]["max"],
+            ),
+            "phi": self.rng.uniform(
+                low=self.params["phi"]["min"],
+                high=self.params["phi"]["max"],
             ),
         }
         self.hidden_state = {

@@ -162,8 +162,8 @@ class CoupledOscillatorEnv(SingleOscillatorEnv):
                 self._unnormalise_action_param(action[0], "field"),
                 self._unnormalise_action_param(action[1], "current"),
                 self._unnormalise_action_param(action[2], "coupling"),
-                self._unnormalise_action_param(action[2], "theta"),
-                self._unnormalise_action_param(action[2], "phi"),
+                self._unnormalise_action_param(action[3], "theta"),
+                self._unnormalise_action_param(action[4], "phi"),
             ]
         )
 
@@ -229,7 +229,7 @@ class CoupledOscillatorEnv(SingleOscillatorEnv):
         if f1 < self.fdiff_eps or f2 < self.fdiff_eps:
             reward = -10 * self.punish_reward
         if fdiff <= self.fdiff_eps:
-            reward = self.hidden_state["log_q"]
+            reward = self.finish_reward + self.hidden_state["log_q"]
             done = True
         if self.counter >= self.max_steps:
             reward = -self.finish_reward * 2
@@ -322,14 +322,14 @@ class CoupledOscillatorEnv(SingleOscillatorEnv):
                     obs[3], self.params["phi"]["min"], self.params["phi"]["max"]
                 ),
                 self._nonegative_max_normalise(
-                    obs[2], self.max_frequency / self.params["current"]["min"]
+                    obs[4], self.max_frequency / self.params["current"]["min"]
                 ),
                 self._nonegative_max_normalise(
-                    obs[3], self.max_frequency / self.params["field"]["min"]
+                    obs[5], self.max_frequency / self.params["field"]["min"]
                 ),
-                self._nonegative_max_normalise(obs[4], self.max_frequency),
-                self._nonegative_max_normalise(obs[5], self.max_frequency),
                 self._nonegative_max_normalise(obs[6], self.max_frequency),
+                self._nonegative_max_normalise(obs[7], self.max_frequency),
+                self._nonegative_max_normalise(obs[8], self.max_frequency),
             ]
         )
         assert np.all(obs_normed <= 1) and np.all(obs_normed >= -1)
