@@ -221,9 +221,20 @@ class SingleOscillatorEnv(gym.Env):
 
         ### OBS Spaces
 
-        self.observation_space = gym.spaces.Box(
-            low=-1, high=1, shape=(11,), dtype=np.float32
+        obs_vector_space = gym.spaces.Box(low=-1, high=1, shape=(11,), dtype=np.float32)
+
+        self.observation_space = gym.spaces.Dict(
+            {
+                "observation": obs_vector_space,
+                "achieved_goal": gym.spaces.Box(
+                    low=0, high=self.max_frequency, shape=(1,), dtype=np.float32
+                ),
+                "desired_goal": gym.spaces.Box(
+                    low=0, high=self.max_frequency, shape=(1,), dtype=np.float32
+                ),
+            }
         )
+
         probs_left = np.exp(-np.arange(0, N) / tau) / np.sum(
             np.exp(-np.arange(0, N) / tau)
         )
@@ -332,6 +343,8 @@ class SingleOscillatorEnv(gym.Env):
             "current": self.control_parameters["current"],
             "field": self.control_parameters["field"],
             "fdiff": self.hidden_state["fdiff"],
+            "step": self.counter,
+            "max_steps": self.max_steps,
             "action_magnitude": (action[0] ** 2).sum()
             if not self.discrete_action_agent
             else 0,
@@ -339,9 +352,7 @@ class SingleOscillatorEnv(gym.Env):
         self.set_field_current()
         self.simulate()
         obs = self.compute_observation(dj, dh, dtheta, dphi)
-        obs_vector = self._get_obs(
-            obs, self.hidden_state["f1"], self.target_frequency, info
-        )
+        obs_vector = self._get_obs(obs, self.hidden_state["f1"], self.target_frequency)
 
         reward = self.compute_reward(
             obs_vector["achieved_goal"], obs_vector["desired_goal"], info
@@ -352,7 +363,7 @@ class SingleOscillatorEnv(gym.Env):
             "is_success": done and not truncated,
             "TimeLimit.truncated": truncated,
         }
-        return (obs, reward, done, info)
+        return obs_vector, reward, done, info
 
     def set_field_current(self):
         self.mtj.setLayerCurrentDriver(
@@ -517,36 +528,52 @@ class SingleOscillatorEnv(gym.Env):
         """
         agoal = achieved_goal / 1e9
         dgoal = desired_goal / 1e9
-        action_mag = info["action_magnitude"]
+        # print(info)
+        if isinstance(achieved_goal, float):
+            action_mag = np.asarray([info["action_magnitude"]])
+            step = np.asarray([info["step"]])
+            N = 1
+        else:
+            action_mag = np.asarray([dat["action_magnitude"] for dat in info])
+            step = np.asarray([dat["step"] for dat in info])
+            N = len(achieved_goal)
+        action_mag_punish = np.power(action_mag, 2)
         abs_dif = np.abs(agoal - dgoal)
-        if abs_dif < self.fdiff_eps:
-            # absolute win
-            return self.SYNCH_REWARD
-
-        if achieved_goal < self.fdiff_eps:
-            # punish for frequencies too low
-            return self.LOW_FREQUENCY_PUNISHMENT
-
-        if self.counter >= self.max_steps:
-            return self.TIMEOUT_PUNISHMENT
-
+        reward_vec = np.zeros(N, dtype=np.float32)
+        indx_synch = np.argwhere(abs_dif < self.fdiff_eps).ravel()
+        indx_timeout = np.argwhere(step >= self.max_steps).ravel()
+        indx_low_freq = np.argwhere(agoal < self.fdiff_eps).ravel()
+        reward_vec[indx_synch] = self.SYNCH_REWARD
+        reward_vec[indx_timeout] = self.TIMEOUT_PUNISHMENT
+        reward_vec[indx_low_freq] = self.LOW_FREQUENCY_PUNISHMENT
+        remaining_indx = np.setdiff1d(
+            np.arange(N), np.concatenate([indx_synch, indx_timeout])
+        )
         d = self.target_norm_fn(agoal - dgoal)
+        if isinstance(d, float):
+            d = np.asarray([d])
+        else:
+            d = d.ravel()
         if not self.shape_reward:
-            return (
-                -(d > self.fdiff_eps).astype(np.float32) * self.punish_reward
-                - action_mag**2
+            reward_vec[remaining_indx] -= (
+                self.punish_reward * np.ones_like(remaining_indx)
+                + action_mag_punish[remaining_indx]
             )
         else:
-            return -d - action_mag**2
+            reward_vec[remaining_indx] -= (
+                d[remaining_indx] + action_mag_punish[remaining_indx]
+            )
+        if isinstance(achieved_goal, float):
+            return reward_vec[0]
+        return reward_vec
 
-    def _get_obs(self, normed_obs, achieved, target, info):
+    def _get_obs(self, normed_obs, achieved, target):
         """This is used only to get HER buffer working"""
         return OrderedDict(
             [
                 ("observation", normed_obs),
-                ("achieved_goal", achieved),
-                ("desired_goal", target),
-                ("info", info),
+                ("achieved_goal", np.clip(achieved, 0, self.max_frequency)),
+                ("desired_goal", np.clip(target, 0, self.max_frequency)),
             ]
         )
 
@@ -639,17 +666,17 @@ class SingleOscillatorEnv(gym.Env):
             "field": self.control_parameters["field"],
             "fdiff": self.hidden_state["fdiff"],
             "action_magnitude": 0,
+            "step": self.counter,
+            "max_steps": self.max_steps,
         }
-        obs_vector = self._get_obs(
-            obs, self.hidden_state["f1"], self.target_frequency, info
-        )
+        obs_vector = self._get_obs(obs, self.hidden_state["f1"], self.target_frequency)
         reward = self.compute_reward(
             obs_vector["achieved_goal"], obs_vector["desired_goal"], info
         )
         done, truncated = self._get_system_state(reward=reward)
         if done or truncated:
             warnings.warn("Reset simulation failed: done or truncated")
-        return obs
+        return obs_vector
 
 
 if __name__ == "__main__":

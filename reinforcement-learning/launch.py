@@ -4,20 +4,22 @@ from multiprocessing import freeze_support
 import wandb
 from coupled_env import CoupledOscillatorEnv
 from single_mtj_env import SingleOscillatorEnv
-from stable_baselines3 import DQN, HER, PPO, SAC, TD3
+from stable_baselines3 import DQN, HerReplayBuffer, PPO, SAC, TD3
 from stable_baselines3.common.callbacks import EvalCallback
 from stable_baselines3.common.env_util import make_vec_env
 from stable_baselines3.common.evaluation import evaluate_policy
 from stable_baselines3.common.vec_env import VecMonitor, VecNormalize
+from stable_baselines3.her.goal_selection_strategy import GoalSelectionStrategy
 from wandb.integration.sb3 import WandbCallback
 
-
-os.environ["WANDB_MODE"] = "offline"
+# os.environ["WANDB_MODE"] = "offline"
 
 GROUP_NAME = "SAC-baseline"
-NAME = "SAC-base-variable-field-uniform-device-sample-shape-reward-reowrked"
+NAME = "SAC-varfield-new-dervs-base-shape"
 env_type = "single"
 
+ENABLE_HER = False
+goal_selection_strategy = GoalSelectionStrategy.FUTURE
 
 MAX_STEPS = 100
 LOG_INTERVAL = 100
@@ -95,7 +97,7 @@ if __name__ == "__main__":
     eval_period = 5 * LOG_INTERVAL
 
     env = make_vec_env(env_cls, n_envs=num_cpu, env_kwargs=env_kwargs)
-
+    # env = env_cls(**env_kwargs)
     env = VecMonitor(env, filename=None)
     env = VecNormalize(env)
 
@@ -107,13 +109,24 @@ if __name__ == "__main__":
         sync_tensorboard=True,
         save_code=True,
     )
-
+    extra_args = {}
+    policy = "MlpPolicy"
+    policy = "MultiInputPolicy"
+    if ENABLE_HER:
+        extra_args = dict(
+            replay_buffer_class=HerReplayBuffer,
+            replay_buffer_kwargs=dict(
+                n_sampled_goal=4,
+                goal_selection_strategy=goal_selection_strategy,
+            ),
+        )
     model = SAC(
-        "MlpPolicy",
+        policy   ,
         env,
         verbose=1,
         tensorboard_log=f"runs/{run.id}",
         **net_config,
+        **extra_args,
     )
     print("STARTING TRAINING")
     mean_reward, std_reward = evaluate_policy(
