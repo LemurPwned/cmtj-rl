@@ -12,10 +12,10 @@ from stable_baselines3.common.vec_env import VecMonitor, VecNormalize
 from wandb.integration.sb3 import WandbCallback
 
 
-# os.environ["WANDB_MODE"] = "offline"
+os.environ["WANDB_MODE"] = "offline"
 
 GROUP_NAME = "SAC-baseline"
-NAME = "tuna-SAC-base-variable-field-uniform-device-sample-shape-reward"
+NAME = "SAC-base-variable-field-uniform-device-sample-shape-reward-reowrked"
 env_type = "single"
 
 
@@ -52,17 +52,17 @@ else:
 
 net_config = {
     "gamma": 0.98,
-    # "learning_rate": 2e-3,
-    "learning_rate": 0.006261087280821228,
+    "learning_rate": 2e-3,
+    # "learning_rate": 0.006261087280821228,
     # "batch_size": 128,
-    "buffer_size": 100000,
-    # "buffer_size": 50000,
+    # "buffer_size": 100000,
+    "buffer_size": 50000,
     # "exploration_final_eps": 0.007400665335309409,
     # "exploration_fraction": 0.4680459255361782,
     "target_update_interval": 1000,
-    # "learning_starts": 20000,
-    "learning_starts": 0,
-    "policy_kwargs": dict(net_arch=[128, 128]),
+    "learning_starts": 20000,
+    # "learning_starts": 0,
+    "policy_kwargs": dict(net_arch=[64, 64]),
     # "exploration_fraction": 0.08,
     # "exploration_final_eps": 0.07,
     # "target_update_interval": 600,

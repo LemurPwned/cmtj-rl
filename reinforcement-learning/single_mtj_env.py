@@ -1,12 +1,13 @@
-from cmtj import CVector, Junction, ScalarDriver, AxialDriver, Layer, Reference
-
-from cmtj.utils import FieldScan
-from typing import Tuple, Union
-from utils import postprocess_log
-from copy import deepcopy
-import numpy as np
-import gym
 import warnings
+from collections import OrderedDict
+from copy import deepcopy
+from typing import Tuple, Union, Callable
+
+import gym
+import numpy as np
+from cmtj import AxialDriver, CVector, Junction, Layer, Reference, ScalarDriver
+from cmtj.utils import FieldScan
+from utils import postprocess_log
 
 """
 Actions: 
@@ -177,9 +178,14 @@ class SingleOscillatorEnv(gym.Env):
         seed=42,
         fft_ratio=0.1,
         tau: int = 30,
+        target_norm_fn: Callable = np.abs,
         max_frequency: float = 100e9,
     ) -> None:
         super().__init__()
+
+        # norm for the reward signal
+        self.target_norm_fn = target_norm_fn
+
         self.rng = np.random.default_rng(seed=seed)
         self.sim_time = sim_time
         self.int_time = int_time
@@ -201,12 +207,22 @@ class SingleOscillatorEnv(gym.Env):
         self.max_frequency = max_frequency
         self.mtj: Junction = create_junction(**opt_params)
         self.target_frequency = 0
+
+        ### Reward definitions
+
         self.finish_reward = 100
         self.punish_reward = 1
         self.prev_shaping = None
         self.prev_fdiff = None
+
+        self.LOW_FREQUENCY_PUNISHMENT = -10 * self.punish_reward
+        self.TIMEOUT_PUNISHMENT = -2 * self.finish_reward
+        self.SYNCH_REWARD = self.finish_reward
+
+        ### OBS Spaces
+
         self.observation_space = gym.spaces.Box(
-            low=-1, high=1, shape=(9,), dtype=np.float32
+            low=-1, high=1, shape=(11,), dtype=np.float32
         )
         probs_left = np.exp(-np.arange(0, N) / tau) / np.sum(
             np.exp(-np.arange(0, N) / tau)
@@ -223,9 +239,6 @@ class SingleOscillatorEnv(gym.Env):
             self.action_space = gym.spaces.Box(
                 low=-1, high=1, shape=(4,), dtype=np.float32
             )
-
-    def reward_range(self):
-        return (self.punish_reward, self.finish_reward)
 
     def _unnormalise_action_param(self, action: np.ndarray, param: str) -> np.ndarray:
         """
@@ -270,14 +283,16 @@ class SingleOscillatorEnv(gym.Env):
         action = self.unnormalise_action(action)
         dh = action[0] - self.control_parameters["field"]
         dj = action[1] - self.control_parameters["current"]
+        dtheta = action[2] - self.control_parameters["theta"]
+        dphi = action[3] - self.control_parameters["phi"]
         self.control_parameters["field"] = action[0]
         self.control_parameters["current"] = action[1]
         self.control_parameters["theta"] = action[2]
         self.control_parameters["phi"] = action[3]
-        return dh, dj
+        return dh, dj, dtheta, dphi
 
     def discrete_action(self, action):
-        dj, dh = 0, 0
+        dj, dh, dtheta, dphi = 0, 0, 0, 0
         prev_params = deepcopy(self.control_parameters)
         if action == ActionSpace.INCREASE_CURRENT:
             self.control_parameters["current"] += self.params["current"]["inc"]
@@ -287,12 +302,22 @@ class SingleOscillatorEnv(gym.Env):
             self.control_parameters["field"] += self.params["field"]["inc"]
         elif action == ActionSpace.DECREASE_FIELD:
             self.control_parameters["field"] -= self.params["field"]["inc"]
+        elif action == ActionSpace.INCREASE_THETA:
+            self.control_parameters["theta"] += self.params["theta"]["inc"]
+        elif action == ActionSpace.DECREASE_THETA:
+            self.control_parameters["theta"] -= self.params["theta"]["inc"]
+        elif action == ActionSpace.INCREASE_PHI:
+            self.control_parameters["phi"] += self.params["phi"]["inc"]
+        elif action == ActionSpace.DECREASE_PHI:
+            self.control_parameters["phi"] -= self.params["phi"]["inc"]
         else:
             raise ValueError(f"Action not defined: {action}")
         self.control_parameters = self.clip_params(self.control_parameters)
         dh = self.control_parameters["field"] - prev_params["field"]
         dj = self.control_parameters["current"] - prev_params["current"]
-        return dh, dj
+        dtheta = self.control_parameters["theta"] - prev_params["theta"]
+        dphi = self.control_parameters["phi"] - prev_params["phi"]
+        return dh, dj, dtheta, dphi
 
     def step(
         self, action: Union[np.ndarray, int]
@@ -300,26 +325,34 @@ class SingleOscillatorEnv(gym.Env):
         self.counter += 1
         if not self.discrete_action_agent:
             # check if action is normalised
-            dh, dj = self.continuous_action(action)
+            dh, dj, dtheta, dphi = self.continuous_action(action)
         else:
-            dh, dj = self.discrete_action(action)
+            dh, dj, dtheta, dphi = self.discrete_action(action)
+        info = {
+            "current": self.control_parameters["current"],
+            "field": self.control_parameters["field"],
+            "fdiff": self.hidden_state["fdiff"],
+            "action_magnitude": (action[0] ** 2).sum()
+            if not self.discrete_action_agent
+            else 0,
+        }
         self.set_field_current()
-        state, reward, done, truncated = self.simulate(dj, dh)
-        if not self.discrete_action_agent:
-            reward -= 2 * (action[0] ** 2).sum()
-
-        return (
-            state,
-            reward,
-            done,
-            {
-                "current": self.control_parameters["current"],
-                "field": self.control_parameters["field"],
-                "fdiff": self.hidden_state["fdiff"],
-                "is_success": done and not truncated,
-                "TimeLimit.truncated": truncated,
-            },
+        self.simulate()
+        obs = self.compute_observation(dj, dh, dtheta, dphi)
+        obs_vector = self._get_obs(
+            obs, self.hidden_state["f1"], self.target_frequency, info
         )
+
+        reward = self.compute_reward(
+            obs_vector["achieved_goal"], obs_vector["desired_goal"], info
+        )
+        done, truncated = self._get_system_state(reward=reward)
+        info = {
+            **info,
+            "is_success": done and not truncated,
+            "TimeLimit.truncated": truncated,
+        }
+        return (obs, reward, done, info)
 
     def set_field_current(self):
         self.mtj.setLayerCurrentDriver(
@@ -339,7 +372,7 @@ class SingleOscillatorEnv(gym.Env):
             ),
         )
 
-    def simulate(self, dj, dh) -> Tuple[np.ndarray, float, bool, bool]:
+    def simulate(self) -> Tuple[np.ndarray, float, bool, bool]:
         # reset the stack to preserve Markov assumption
         reset_mtj(mtj=self.mtj)
         self.mtj.runSimulation(
@@ -347,30 +380,6 @@ class SingleOscillatorEnv(gym.Env):
             self.int_time,
             self.int_time,
         )
-        obs = self.compute_observation(dj, dh)
-
-        done, truncated = False, False
-        f1 = self.hidden_state["f1"] / 1e9
-        fdiff = self.hidden_state["fdiff"] / 1e9
-        reward = 0
-        reward -= self.punish_reward
-        if self.shape_reward:
-            shaping = -1e-2 * np.clip(fdiff, 0, 10)
-            if self.prev_shaping is not None:
-                reward = shaping - self.prev_shaping
-            self.prev_shaping = shaping
-
-        # avoid low frequency
-        if f1 < self.fdiff_eps:
-            reward = -10 * self.punish_reward
-        if fdiff <= self.fdiff_eps:
-            reward = self.finish_reward
-            done = True
-        if self.counter >= self.max_steps:
-            reward = -self.finish_reward * 2
-            truncated = True
-            done = True
-        return obs, reward, done, truncated
 
     def _min_max_normalise(self, x, min_val, max_val):
         return (2 * (np.clip(x, min_val, max_val) - min_val) / (max_val - min_val)) - 1
@@ -391,21 +400,12 @@ class SingleOscillatorEnv(gym.Env):
             3: self.control_parameters["phi"],
             4: dfdj,
             5: dfdh,
-            6: df1,
-            7: fmax1,
-            8: fdiff
+            6: dfdtheta
+            7: dfdphi
+            8: df1,
+            9: fmax1,
+            10: fdiff
         ]
-
-        e.g.
-        dfdj  -- (0, max_freq)/(min_current, max_current)
-            min_value: 0/max_current
-            max_value: max_freq/min_current
-        dfdh  -- (0, max_freq)/(min_field, max_field)
-            min_value: 0/max_field
-            max_value: max_freq/min_field
-        df1   -- (0, max_freq)/(0, max_freq)
-            min_value: 0/max_freq
-            max_value: max_freq/max_freq
         """
         obs_normed = np.array(
             [
@@ -421,15 +421,29 @@ class SingleOscillatorEnv(gym.Env):
                 self._min_max_normalise(
                     obs[3], self.params["phi"]["min"], self.params["phi"]["max"]
                 ),
-                self._nonegative_max_normalise(
-                    obs[4], self.max_frequency / self.params["current"]["min"]
-                ),
-                self._nonegative_max_normalise(
-                    obs[5], self.max_frequency / self.params["field"]["min"]
-                ),
-                self._nonegative_max_normalise(obs[6], self.max_frequency),
-                self._nonegative_max_normalise(obs[7], self.max_frequency),
+                self._min_max_normalise(
+                    obs[4],
+                    -self.max_frequency / 2,
+                    self.max_frequency / 2,
+                ),  # df dj
+                self._min_max_normalise(
+                    obs[5],
+                    -self.max_frequency / 2,
+                    self.max_frequency / 2,
+                ),  # df dh
+                self._min_max_normalise(
+                    obs[6],
+                    -self.max_frequency / 2,
+                    self.max_frequency / 2,
+                ),  # df dtheta
+                self._min_max_normalise(
+                    obs[7],
+                    -self.max_frequency / 2,
+                    self.max_frequency / 2,
+                ),  # df dphi
                 self._nonegative_max_normalise(obs[8], self.max_frequency),
+                self._nonegative_max_normalise(obs[9], self.max_frequency),
+                self._nonegative_max_normalise(obs[10], self.max_frequency),
             ]
         )
         assert np.all(obs_normed <= 1) and np.all(obs_normed >= -1)
@@ -457,21 +471,86 @@ class SingleOscillatorEnv(gym.Env):
                 self._min_max_unnormalise(
                     obs[3], self.params["phi"]["min"], self.params["phi"]["max"]
                 ),
-                self._nonegative_max_unnormalise(
-                    obs[2], self.max_frequency / self.params["current"]["min"]
+                self._min_max_normalise(
+                    obs[4],
+                    -self.max_frequency / 2,
+                    self.max_frequency / 2,
                 ),
-                self._nonegative_max_unnormalise(
-                    obs[3], self.max_frequency / self.params["field"]["min"]
+                self._min_max_normalise(
+                    obs[5],
+                    -self.max_frequency / 2,
+                    self.max_frequency / 2,
                 ),
-                self._nonegative_max_unnormalise(obs[4], self.max_frequency),
-                self._nonegative_max_unnormalise(obs[5], self.max_frequency),
-                self._nonegative_max_unnormalise(obs[6], self.max_frequency),
+                self._min_max_normalise(
+                    obs[6],
+                    -self.max_frequency / 2,
+                    self.max_frequency / 2,
+                ),
+                self._min_max_normalise(
+                    obs[7],
+                    -self.max_frequency / 2,
+                    self.max_frequency / 2,
+                ),
+                self._nonegative_max_unnormalise(obs[8], self.max_frequency),
+                self._nonegative_max_unnormalise(obs[9], self.max_frequency),
+                self._nonegative_max_unnormalise(obs[10], self.max_frequency),
             ]
         )
         obs = obs.astype(np.float32).squeeze()
         return obs
 
-    def compute_observation(self, dj, dh) -> np.ndarray:
+    def _get_system_state(self, reward):
+        done, truncated = False, False
+        if reward == self.SYNCH_REWARD:
+            done = True
+
+        elif reward == self.TIMEOUT_PUNISHMENT:
+            truncated = True
+            done = True
+        return done, truncated
+
+    def compute_reward(self, achieved_goal, desired_goal, info):
+        """Same as gym FetchReach environment.
+        Both achieved and desired are to be passed in Hz
+        Goal is achieved if
+
+        """
+        agoal = achieved_goal / 1e9
+        dgoal = desired_goal / 1e9
+        action_mag = info["action_magnitude"]
+        abs_dif = np.abs(agoal - dgoal)
+        if abs_dif < self.fdiff_eps:
+            # absolute win
+            return self.SYNCH_REWARD
+
+        if achieved_goal < self.fdiff_eps:
+            # punish for frequencies too low
+            return self.LOW_FREQUENCY_PUNISHMENT
+
+        if self.counter >= self.max_steps:
+            return self.TIMEOUT_PUNISHMENT
+
+        d = self.target_norm_fn(agoal - dgoal)
+        if not self.shape_reward:
+            return (
+                -(d > self.fdiff_eps).astype(np.float32) * self.punish_reward
+                - action_mag**2
+            )
+        else:
+            return -d - action_mag**2
+
+    def _get_obs(self, normed_obs, achieved, target, info):
+        """This is used only to get HER buffer working"""
+        return OrderedDict(
+            [
+                ("observation", normed_obs),
+                ("achieved_goal", achieved),
+                ("desired_goal", target),
+                ("info", info),
+            ]
+        )
+
+    def compute_observation(self, dj, dh, dtheta, dphi) -> np.ndarray:
         log = self.mtj.getLog()
         # compute frequency difference
         _, fmax1, _ = postprocess_log(
@@ -488,6 +567,8 @@ class SingleOscillatorEnv(gym.Env):
 
         dfdj = der_fdiff / dj if dj != 0 else 0
         dfdh = der_fdiff / dh if dh != 0 else 0
+        dfdtheta = der_fdiff / dtheta if dtheta != 0 else 0
+        dfdphi = der_fdiff / dphi if dphi != 0 else 0
 
         # update hidden state
         self.hidden_state["fdiff"] = fdiff
@@ -500,6 +581,8 @@ class SingleOscillatorEnv(gym.Env):
                 self.control_parameters["phi"],
                 dfdj,
                 dfdh,
+                dfdtheta,
+                dfdphi,
                 df1,
                 fmax1,
                 fdiff,
@@ -549,14 +632,23 @@ class SingleOscillatorEnv(gym.Env):
             "f1": 0,
         }
         self.set_field_current()
-        obs, _, done, truncated = self.simulate(0, 0)
-        if done or truncated:
-            warnings.warn("Reset simulation failed: done or truncated")
+        self.simulate()
+        obs = self.compute_observation(0, 0, 0, 0)
         info = {
             "current": self.control_parameters["current"],
             "field": self.control_parameters["field"],
             "fdiff": self.hidden_state["fdiff"],
+            "action_magnitude": 0,
         }
+        obs_vector = self._get_obs(
+            obs, self.hidden_state["f1"], self.target_frequency, info
+        )
+        reward = self.compute_reward(
+            obs_vector["achieved_goal"], obs_vector["desired_goal"], info
+        )
+        done, truncated = self._get_system_state(reward=reward)
+        if done or truncated:
+            warnings.warn("Reset simulation failed: done or truncated")
         return obs
 
 
