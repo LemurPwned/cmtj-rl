@@ -29,6 +29,10 @@ class ActionSpace:
     DECREASE_CURRENT = 3
     INCREASE_COUPLING = 4
     DECREASE_COUPLING = 5
+    INCREASE_THETA = 6
+    DECREASE_THETA = 7
+    INCREASE_PHI = 8
+    DECREASE_PHI = 9
     DCT = {
         0: "INCREASE_FIELD",
         1: "DECREASE_FIELD",
@@ -76,23 +80,23 @@ Ku1_range = np.concatenate(
     )
 )
 
-ANGLE_DISC = 100
-CURRENT_DISC = 100
-FIELD_DISC = 100
+ANGLE_DISC = 30
+CURRENT_DISC = 30
+FIELD_DISC = 30
 FREQ_DISC = 40
 PHASE_DISC = 60
 MIN_FREQ = 0.1e9
 FFT_DISC = 50
 control_params = {
     "current": {"min": 2e10, "max": 15e10, "disc": CURRENT_DISC},
-    "field": {"min": 50e3, "max": 1500e3, "disc": FIELD_DISC},
+    "field": {"min": 50e3, "max": 850e3, "disc": FIELD_DISC},
     "theta": {
         "min": 0,
-        "max": 90,
+        "max": 45,
         "disc": ANGLE_DISC,
     },
     "phi": {
-        "min": 0,
+        "min": 45,
         "max": 90,
         "disc": ANGLE_DISC,
     },
@@ -339,18 +343,18 @@ class SingleOscillatorEnv(gym.Env):
             dh, dj, dtheta, dphi = self.continuous_action(action)
         else:
             dh, dj, dtheta, dphi = self.discrete_action(action)
+        self.set_field_current()
+        self.simulate()
         info = {
             "current": self.control_parameters["current"],
             "field": self.control_parameters["field"],
             "fdiff": self.hidden_state["fdiff"],
             "step": self.counter,
             "max_steps": self.max_steps,
-            "action_magnitude": (action[0] ** 2).sum()
+            "action_magnitude": (action**2).sum()
             if not self.discrete_action_agent
             else 0,
         }
-        self.set_field_current()
-        self.simulate()
         obs = self.compute_observation(dj, dh, dtheta, dphi)
         obs_vector = self._get_obs(obs, self.hidden_state["f1"], self.target_frequency)
 
@@ -514,7 +518,6 @@ class SingleOscillatorEnv(gym.Env):
         done, truncated = False, False
         if reward == self.SYNCH_REWARD:
             done = True
-
         elif reward == self.TIMEOUT_PUNISHMENT:
             truncated = True
             done = True
@@ -523,31 +526,32 @@ class SingleOscillatorEnv(gym.Env):
     def compute_reward(self, achieved_goal, desired_goal, info):
         """Same as gym FetchReach environment.
         Both achieved and desired are to be passed in Hz
-        Goal is achieved if
-
         """
         agoal = achieved_goal / 1e9
         dgoal = desired_goal / 1e9
-        # print(info)
+        abs_dif = np.abs(agoal - dgoal)
         if isinstance(achieved_goal, float):
-            action_mag = np.asarray([info["action_magnitude"]])
-            step = np.asarray([info["step"]])
+            action_mag = np.asarray([info.get("action_magnitude", 0)])
+            step = np.asarray([info.get("step", 0)])
+            # we need to make sure that the shapes are the same
+            # otherwise argwhere won't work correctly
+            abs_dif = np.asarray([abs_dif])
             N = 1
         else:
-            action_mag = np.asarray([dat["action_magnitude"] for dat in info])
-            step = np.asarray([dat["step"] for dat in info])
+            action_mag = np.asarray([dat.get("action_magnitude", 0) for dat in info])
+            step = np.asarray([dat.get("step", 0) for dat in info])
             N = len(achieved_goal)
         action_mag_punish = np.power(action_mag, 2)
-        abs_dif = np.abs(agoal - dgoal)
+
         reward_vec = np.zeros(N, dtype=np.float32)
-        indx_synch = np.argwhere(abs_dif < self.fdiff_eps).ravel()
+        indx_synch = np.argwhere(abs_dif <= self.fdiff_eps).ravel()
         indx_timeout = np.argwhere(step >= self.max_steps).ravel()
         indx_low_freq = np.argwhere(agoal < self.fdiff_eps).ravel()
         reward_vec[indx_synch] = self.SYNCH_REWARD
         reward_vec[indx_timeout] = self.TIMEOUT_PUNISHMENT
         reward_vec[indx_low_freq] = self.LOW_FREQUENCY_PUNISHMENT
         remaining_indx = np.setdiff1d(
-            np.arange(N), np.concatenate([indx_synch, indx_timeout])
+            np.arange(N), np.concatenate([indx_synch, indx_low_freq, indx_timeout])
         )
         d = self.target_norm_fn(agoal - dgoal)
         if isinstance(d, float):
@@ -555,14 +559,11 @@ class SingleOscillatorEnv(gym.Env):
         else:
             d = d.ravel()
         if not self.shape_reward:
-            reward_vec[remaining_indx] -= (
-                self.punish_reward * np.ones_like(remaining_indx)
-                + action_mag_punish[remaining_indx]
+            reward_vec[remaining_indx] -= self.punish_reward * np.ones_like(
+                remaining_indx
             )
         else:
-            reward_vec[remaining_indx] -= (
-                d[remaining_indx] + action_mag_punish[remaining_indx]
-            )
+            reward_vec[remaining_indx] -= d[remaining_indx]
         if isinstance(achieved_goal, float):
             return reward_vec[0]
         return reward_vec
