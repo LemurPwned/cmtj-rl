@@ -2,7 +2,7 @@ from scipy.fft import fft, fftfreq
 from scipy.optimize import curve_fit
 from cmtj.models.ensemble import symmetric_lorentz
 import numpy as np
-from typing import Tuple
+from typing import Tuple, Literal
 
 
 def postprocess_fft(signal: np.ndarray, dt: float = 1.0):
@@ -72,3 +72,40 @@ def compute_qfactor(freqs, amps, fit=True) -> Tuple[float, np.ndarray, np.ndarra
     # compute Q-factor
     Q = np.abs(freqs[idx[0]] - freqs[idx[1]])
     return Q, None, None
+
+
+def amplitude_dropoff(
+    freqs, amps, mode: Literal["derivative", "dropoff"] = "derivative", order=1
+):
+    """Compute the amplitude dropoff of the resonance peak.
+    This is a substitute for the Q-factor, which is not well-defined
+    for non-lorentzian peaks and numerically unstable for some peaks.
+
+    In the derivative mode, the dropoff is computed as the derivative
+    of the max amplitude - mean (at max idx +- 1) with respect to frequency
+    at the peak (over constant dt effectively).
+    So the smallest value of the derivative corresponds to the sharpest peak.
+
+    In the dropoff mode, the dropoff is computed as the ratio of the max
+    amplitude to the mean amplitude (at max idx +- 1).
+
+    Those two modes are not equivalent, but they are both useful.
+    Derivative pays more attention to the synchronisation
+    of the resonance peak with the driving frequency, while dropoff
+    pays more attention to shape of the resonance peak.
+
+    :param freqs: frequency array
+    :param amps: amplitude array
+    :param mode: derivative or dropoff
+    :return: amplitude dropoff
+    """
+    fmax = np.argmax(amps)
+    amax = amps[fmax]
+    a1, a2 = amps[fmax - order], amps[fmax + order]
+    amean = (a1 + a2) / 2.0
+    if mode == "derivative":
+        dadf = abs(amax - amean) / abs(freqs[fmax + order] - freqs[fmax - order])
+        return dadf
+    elif mode == "dropoff":
+        return amax / amean
+    raise ValueError(f"Invalid mode: {mode}")
