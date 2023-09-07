@@ -92,11 +92,11 @@ control_params = {
     "field": {"min": 50e3, "max": 850e3, "disc": FIELD_DISC},
     "theta": {
         "min": 0,
-        "max": 45,
+        "max": 85,
         "disc": ANGLE_DISC,
     },
     "phi": {
-        "min": 45,
+        "min": 0,
         "max": 90,
         "disc": ANGLE_DISC,
     },
@@ -199,7 +199,9 @@ class SingleOscillatorEnv(gym.Env):
         self.fdiff_eps = fdiff_eps
         self.hidden_state = {}
         self.shape_reward = shape_reward
-        # digitized param
+
+        # Digitized params
+
         self.params = create_bins(control_params)
         self.control_parameters = {
             "field": self.params["field"]["min"],

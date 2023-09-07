@@ -15,7 +15,7 @@ from wandb.integration.sb3 import WandbCallback
 # os.environ["WANDB_MODE"] = "offline"
 
 GROUP_NAME = "SAC-baseline"
-NAME = "SAC-varfield-new-dervs-base-shape"
+NAME = "SAC-varfield-new-dervs-larger-angles-no-shape"
 env_type = "single"
 
 ENABLE_HER = False
@@ -29,13 +29,13 @@ env_kwargs = {
     "sim_time": 8e-9,
     "fdiff_eps": 0.1,
     "discrete_action_agent": False,
-    "shape_reward": True,
+    "shape_reward": False,
     "max_steps": MAX_STEPS,
 }
 if env_type == "single":
     PROJECT = "RL-mtj"
     env_cls = SingleOscillatorEnv
-    env_kwargs["fdiff_eps"] = 0.05
+    env_kwargs["fdiff_eps"] = 0.1
 elif env_type == "coupled":
     PROJECT = "RL-mtj-coupled"
     env_cls = CoupledOscillatorEnv
@@ -62,7 +62,7 @@ net_config = {
     # "exploration_final_eps": 0.007400665335309409,
     # "exploration_fraction": 0.4680459255361782,
     "target_update_interval": 1000,
-    "learning_starts": 20000,
+    "learning_starts": 1000,
     # "learning_starts": 0,
     "policy_kwargs": dict(net_arch=[64, 64]),
     # "exploration_fraction": 0.08,
@@ -121,7 +121,7 @@ if __name__ == "__main__":
             ),
         )
     model = SAC(
-        policy   ,
+        policy,
         env,
         verbose=1,
         tensorboard_log=f"runs/{run.id}",

@@ -49,6 +49,69 @@ def fit_lorentz(x, y, df0=0.5e9):
     return popt, yhat
 
 
+def approx_qfactor(freqs, amps, interp: Literal["quadratic", "linear"] = "linear"):
+    """
+    Compute the Q-factor of the resonance peak, appoximately.
+    Use quadratic or linear approximation of the peak.
+    :param freqs: frequency array
+    :param amps: amplitude array
+    :param interp: interpolation method -- linear or quadratic
+    :return: Q-factor
+    """
+    # compute Q-factor [A/df]
+    # at half maximum
+    half_max = np.max(amps) / 2
+    max_indx = np.argmax(amps)
+    # find the closest index to half max closest to the peak
+    idx = np.argmin(np.abs(amps[max_indx:] - half_max)) + max_indx
+    value_at_half_max = amps[idx]
+
+    # check if the resolution is good enough
+    if value_at_half_max > amps[max_indx + 1]:
+        # resolution is not good enough
+        # we need to interpolate
+        if interp == "linear":
+            # linear interpolation
+            max_freq = freqs[max_indx]
+            next_max_freq = freqs[max_indx + 1]
+            slope = (amps[max_indx + 1] - amps[max_indx]) / (next_max_freq - max_freq)
+            c = amps[max_indx] - slope * max_freq
+            # y = slope * x + c
+            # half_max = slope * x + c
+            # x = (half_max - c) / slope
+            interpolated_half_max_freq = (half_max - c) / slope
+            interpolated_bandwidth = (interpolated_half_max_freq - max_freq) * 2
+            return np.max(amps) / interpolated_bandwidth, interpolated_half_max_freq
+        elif interp == "quadratic":
+            # quadratic interpolation
+            x1 = freqs[max_indx - 1]
+            x2 = freqs[max_indx]
+            x3 = freqs[max_indx + 1]
+
+            y1 = amps[max_indx - 1]
+            y2 = amps[max_indx]
+            y3 = amps[max_indx + 1]
+
+            # find the coefficients of the quadratic equation
+            a = (y1 - 2 * y2 + y3) / (x1 - x2) ** 2
+            b = (y3 - y1) / (2 * (x3 - x2))
+            c = y2
+
+            x = np.linspace(x2, x3, 100)
+            y = a * (x - x2) ** 2 + b * (x - x2) + c
+            half_max = np.max(y) / 2
+            idx = np.argmin(np.abs(y - half_max))
+            interpolated_bandwidth = 2 * (x[idx] - x2)
+            return np.max(amps) / interpolated_bandwidth, x[idx]
+        else:
+            raise ValueError(f"Invalid interpolation: {interp}")
+
+    # assume the peak is symmetric
+    Q = np.max(amps) / (2 * np.abs(freqs[idx] - freqs[max_indx]))
+
+    return Q, idx
+
+
 def compute_qfactor(freqs, amps, fit=True) -> Tuple[float, np.ndarray, np.ndarray]:
     """
     Compute the Q-factor of the resonance peak.
