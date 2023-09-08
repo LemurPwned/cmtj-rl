@@ -121,7 +121,7 @@ class AbstractEnv(gym.Env):
         obs, meta = self.compute_observation(*action_derivatives)
         self.past_obs = obs
         obs_vector = self._get_obs(obs, meta["achieved_goal"], self.target_sample)
-        info = self.create_info()
+        info = self.create_info(meta)
         reward = self.compute_reward(
             obs_vector["achieved_goal"], obs_vector["desired_goal"], info
         )
@@ -159,16 +159,17 @@ class AbstractEnv(gym.Env):
     def seed(self, seed=None):
         self.rng = np.random.default_rng(seed=seed)
 
-    def create_info(self, **kwargs):
+    def create_info(self, meta={}):
         info = {
             **self.current_controls,
             "step": self.counter,
             "max_steps": self.max_steps,
-            **kwargs,
+            **meta,
         }
         return info
 
     def reset(self):
+        self.counter = 0
         self.device_params = self.sample_device_params()
         self.device = self.create_device(self.device_params)
         self.target_sample = self.sample_target()
@@ -179,6 +180,7 @@ class AbstractEnv(gym.Env):
         info = self.create_info()
         info = {**info, "target_sample": self.target_sample, **self.device_params}
         obs, meta = self.compute_observation(0, 0, 0, 0)
+        info = {**info, **meta}
         self.past_obs = obs
         obs_vector = self._get_obs(obs, meta["achieved_goal"], self.target_sample)
         reward = self.compute_reward(

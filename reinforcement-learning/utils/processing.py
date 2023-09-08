@@ -104,9 +104,16 @@ def approx_qfactor(freqs, amps, interp: Literal["quadratic", "linear"] = "linear
             half_max = np.max(y) / 2
             idx = np.argmin(np.abs(y - half_max))
             interpolated_bandwidth = 2 * (x[idx] - x2)
-            return np.max(amps) / interpolated_bandwidth, x[idx]
+            interpolated_half_max_freq = x[idx]
         else:
             raise ValueError(f"Invalid interpolation: {interp}")
+        Q = np.divide(
+            np.max(amps),
+            interpolated_bandwidth,
+            out=np.zeros_like(np.max(amps)),
+            where=interpolated_bandwidth != 0,
+        )
+        return Q, interpolated_half_max_freq
 
     # assume the peak is symmetric
     Q = np.max(amps) / (2 * np.abs(freqs[idx] - freqs[max_indx]))
