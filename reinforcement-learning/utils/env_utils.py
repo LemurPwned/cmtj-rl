@@ -1,4 +1,6 @@
 import numpy as np
+from typing import Dict
+from collections import OrderedDict
 
 
 def create_bins(params: dict) -> dict:
@@ -9,9 +11,91 @@ def create_bins(params: dict) -> dict:
     return params
 
 
-def _min_max_unnormalise(x, min_val, max_val):
+def min_max_normalise(x, min_val, max_val):
+    return (2 * (np.clip(x, min_val, max_val) - min_val) / (max_val - min_val)) - 1
+
+
+def min_max_unnormalise(x, min_val, max_val):
     return (x + 1) * (max_val - min_val) / 2 + min_val
 
 
-def _nonegative_max_unnormalise(x, max_val):
+def nonegative_max_unnormalise(x, max_val):
     return (x + 1) * max_val / 2
+
+
+def compute_action_derivatives(current_control_values, unnormalised_action_values):
+    assert len(current_control_values) == len(unnormalised_action_values)
+    return [
+        unnormalised_action_values[i] - current_control_values[i]
+        for i in range(len(current_control_values))
+    ]
+
+
+def unnormalise_action_param(params, action: np.ndarray, param: str) -> np.ndarray:
+    """
+    For continuous actions:
+    0 - field
+    1 - current
+    2 - theta
+    3 - phi
+    """
+    real_action = (action + 1) / 2
+    return params[param]["min"] + real_action * (
+        params[param]["max"] - params[param]["min"]
+    )
+
+
+def clip_params(param_bounds: dict, params: dict) -> dict:
+    for k, v in params.items():
+        params[k] = np.clip(v, param_bounds[k]["min"], param_bounds[k]["max"])
+    return params
+
+
+def mixed_derivatives():
+    ...
+
+
+def normalise_observation(
+    observation: np.ndarray, observation_bounds: Dict[str, Dict[str, float]]
+) -> np.ndarray:
+    # assert isinstance(observation_bounds, OrderedDict)
+    normalised_observation = np.zeros_like(observation)
+    for i, k in enumerate(observation_bounds):
+        normalised_observation[i] = min_max_normalise(
+            observation[i], observation_bounds[k]["min"], observation_bounds[k]["max"]
+        )
+    return normalised_observation
+
+
+def unnormalise_observation(
+    observation: np.ndarray, observation_bounds: Dict[str, Dict[str, float]]
+) -> np.ndarray:
+    # assert isinstance(observation_bounds, OrderedDict)
+    unnormalised_observation = np.zeros_like(observation)
+    for i, k in enumerate(observation_bounds):
+        unnormalised_observation[i] = min_max_unnormalise(
+            observation[i], observation_bounds[k]["min"], observation_bounds[k]["max"]
+        )
+    return unnormalised_observation
+
+
+def unnormalise_action(
+    action: np.ndarray,
+    action_bounds: Dict[str, Dict[str, float]],
+) -> np.ndarray:
+    """
+    Converts the bounded action to the unbounded action.
+    Sets control parameters using the unbounded action.
+    :param action: bounded action
+    :param action_bounds: bounded action bounds OrderedDict with (min, max)
+    :return: unbounded action derivatives
+    """
+    # use control params to unnormalise action
+    # assert isinstance(action_bounds, OrderedDict)
+    unnormalised_action = np.zeros_like(action)
+    real_action = (action + 1.0) / 2.0
+    for i, k in enumerate(action_bounds):
+        unnormalised_action[i] = action_bounds[k]["min"] + real_action[i] * (
+            action_bounds[k]["max"] - action_bounds[k]["min"]
+        )
+    return unnormalised_action

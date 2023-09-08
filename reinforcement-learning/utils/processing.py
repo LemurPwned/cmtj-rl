@@ -14,12 +14,14 @@ def postprocess_fft(signal: np.ndarray, dt: float = 1.0):
     return y, freqs
 
 
-def postprocess_log(log, start_time, int_time, max_frequency):
+def postprocess_log(
+    log, start_time, int_time, max_frequency, fft_key: str = "R_free_bottom"
+):
     # compute frequency difference
     tm = np.asarray(log["time"])
 
     tm_indx = np.argwhere((tm >= start_time)).ravel()
-    R = np.asarray(log["R_free_bottom"])[tm_indx]
+    R = np.asarray(log[fft_key])[tm_indx]
 
     amp, freqs = postprocess_fft(R, dt=int_time)
     freq_indx = np.argwhere((freqs >= 0) & (freqs <= max_frequency)).ravel()

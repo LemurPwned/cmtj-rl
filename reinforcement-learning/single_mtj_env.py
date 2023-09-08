@@ -7,7 +7,7 @@ import gym
 import numpy as np
 from cmtj import AxialDriver, CVector, Junction, Layer, Reference, ScalarDriver
 from cmtj.utils import FieldScan
-from utils import postprocess_log
+from utils.processing import postprocess_log
 
 """
 Actions: 
@@ -275,7 +275,8 @@ class SingleOscillatorEnv(gym.Env):
         For continuous actions:
         0 - field
         1 - current
-        2 - coupling
+        3 - theta
+        4 - phi
         """
         return np.asarray(
             [

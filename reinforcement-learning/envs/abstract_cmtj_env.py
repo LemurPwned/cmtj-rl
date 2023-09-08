@@ -1,42 +1,126 @@
+import warnings
+from abc import abstractmethod
+from collections import OrderedDict
+from typing import Any, Callable, Dict, Tuple
+
 import gym
 import numpy as np
-from typing import Dict, Any, Callable
-import warnings
-from utils.env_utils import create_bins
+from utils.env_utils import create_bins, unnormalise_action, compute_action_derivatives
 
 
 class AbstractEnv(gym.Env):
-    def __init__(self, max_steps: int, control_params: Dict[str, Any]) -> None:
+    def __init__(
+        self,
+        max_steps: int,
+        control_bounds: Dict[str, Dict[str, float]],
+        observation_bounds: Dict[str, Dict[str, float]],
+        target_bounds: Dict[str, float],
+        sim_time: float,
+        int_time: float,
+        delay_time: float,
+        seed: int = 42,
+    ) -> None:
         super().__init__()
         self.counter = 0
         self.max_steps = max_steps
-        self.control_params = control_params
-        self.params = create_bins(self.control_params)
+
+        # time controls
+        self.sim_time = sim_time
+        self.int_time = int_time
+        self.target = target_bounds
+        self.start_time = delay_time
+        assert self.start_time < self.sim_time, "Delay time must be less than sim time"
+
+        # device controls
+        # assert isinstance(control_bounds, OrderedDict)
+        self.control_bounds = control_bounds
         self.device = None  # type: ignore
-        self.reset_device: Callable = lambda device: device.clearLog()
+
+        # action space
+        self.action_space = gym.spaces.Box(
+            low=-1, high=1, shape=(len(self.control_bounds),), dtype=np.float32
+        )
+
+        # observation space
+        obs_vector_space = gym.spaces.Box(
+            low=-1, high=1, shape=(len(observation_bounds),), dtype=np.float32
+        )
+        self.observation_bounds = observation_bounds
+        self.observation_space = gym.spaces.Dict(
+            {
+                "observation": obs_vector_space,
+                "achieved_goal": gym.spaces.Box(
+                    low=self.target["min"],
+                    high=self.target["max"],
+                    shape=(1,),
+                    dtype=np.float32,
+                ),
+                "desired_goal": gym.spaces.Box(
+                    low=self.target["min"],
+                    high=self.target["max"],
+                    shape=(1,),
+                    dtype=np.float32,
+                ),
+            }
+        )
+
+        # history
+        self.current_controls = np.zeros_like(self.action_space.low)  # type: ignore
+        self.past_obs = np.zeros_like(obs_vector_space.low)
+        self.rng = np.random.default_rng(seed=seed)
+
+    @abstractmethod
+    def reset_device(self, device):
+        device.clearLog()
 
     def continuous_action(self, action):
-        raise NotImplementedError
+        """
+        Converts the bounded action to the unbounded action.
+        Sets control parameters using the unbounded action.
+        :param action: bounded action
+        :return: unbounded action derivatives
+        """
+        assert np.logical_and(action >= -1, action <= 1).all()
+        unnormalised_action = unnormalise_action(action, self.control_bounds)
+        action_ders = compute_action_derivatives(
+            list(self.current_controls.values()), unnormalised_action
+        )
+        self.current_controls = {
+            k: unnormalised_action[i] for i, k in enumerate(self.control_bounds)
+        }
+        return action_ders
 
+    @abstractmethod
     def compute_reward(self, achieved_goal, desired_goal, info):
         raise NotImplementedError
 
-    def compute_observation(self, *args, **kwargs):
-        ...
+    @abstractmethod
+    def compute_observation(self, *args, **kwargs) -> Tuple[np.ndarray, Dict[str, Any]]:
+        raise NotImplementedError
 
+    @abstractmethod
     def sample_device_params(self):
         raise NotImplementedError
 
-    def create_device(self, device_params):
+    @abstractmethod
+    def create_device(self, device_params: Dict[str, Any]):
+        raise NotImplementedError
+
+    @abstractmethod
+    def _get_system_state(self, reward):
+        raise NotImplementedError
+
+    @abstractmethod
+    def set_controls(self, current_control_params):
         raise NotImplementedError
 
     def step(self, action):
         self.counter += 1
         action_derivatives = self.continuous_action(action)
-        self.set_controls(self.control_params)
         self.simulate()
-        achieved, obs = self.compute_observation(*action_derivatives)
-        obs_vector = self._get_obs(obs, achieved, self.target)
+        obs, meta = self.compute_observation(*action_derivatives)
+        self.past_obs = obs
+        obs_vector = self._get_obs(obs, meta["achieved_goal"], self.target_sample)
         info = self.create_info()
         reward = self.compute_reward(
             obs_vector["achieved_goal"], obs_vector["desired_goal"], info
@@ -50,6 +134,7 @@ class AbstractEnv(gym.Env):
         return obs_vector, reward, done, info
 
     def simulate(self) -> None:
+        self.set_controls(self.current_controls)
         self.reset_device(self.device)
         self.device.runSimulation(self.sim_time, self.int_time, self.int_time)
 
@@ -60,42 +145,42 @@ class AbstractEnv(gym.Env):
             "desired_goal": target,
         }
 
-    def _get_system_state(self, reward):
-        raise NotImplementedError
-
     def sample_control_params(self):
         return {
             k: self.rng.uniform(
-                low=self.control_params[k]["min"], high=self.control_params[k]["max"]
+                low=self.control_bounds[k]["min"], high=self.control_bounds[k]["max"]
             )
-            for k in self.control_params
+            for k in self.control_bounds
         }
 
     def sample_target(self):
         return self.rng.uniform(low=self.target["min"], high=self.target["max"])
 
-    def set_controls(self, current_control_params):
-        raise NotImplementedError
-
     def seed(self, seed=None):
         self.rng = np.random.default_rng(seed=seed)
 
-    def create_info(self):
+    def create_info(self, **kwargs):
         info = {
-            **self.control_parameters,
+            **self.current_controls,
             "step": self.counter,
             "max_steps": self.max_steps,
+            **kwargs,
         }
         return info
 
     def reset(self):
         self.device_params = self.sample_device_params()
         self.device = self.create_device(self.device_params)
-        self.target = self.sample_target()
+        self.target_sample = self.sample_target()
+
+        # sample initial control parameters
+        self.current_controls = self.sample_control_params()
+        self.simulate()
         info = self.create_info()
-        info = {**info, "target": self.target}
-        achieved, obs = self.compute_observation(0, 0, 0, 0)
-        obs_vector = self._get_obs(obs, achieved, self.target)
+        info = {**info, "target_sample": self.target_sample, **self.device_params}
+        obs, meta = self.compute_observation(0, 0, 0, 0)
+        self.past_obs = obs
+        obs_vector = self._get_obs(obs, meta["achieved_goal"], self.target_sample)
         reward = self.compute_reward(
             obs_vector["achieved_goal"], obs_vector["desired_goal"], info
         )
