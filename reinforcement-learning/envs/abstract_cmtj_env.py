@@ -1,11 +1,10 @@
 import warnings
 from abc import abstractmethod
-from collections import OrderedDict
-from typing import Any, Callable, Dict, Tuple
+from typing import Any, Dict, Tuple
 
 import gym
 import numpy as np
-from utils.env_utils import create_bins, unnormalise_action, compute_action_derivatives
+from utils.env_utils import unnormalise_action, compute_action_derivatives
 
 
 class AbstractEnv(gym.Env):
@@ -179,7 +178,9 @@ class AbstractEnv(gym.Env):
         self.simulate()
         info = self.create_info()
         info = {**info, "target_sample": self.target_sample, **self.device_params}
-        obs, meta = self.compute_observation(0, 0, 0, 0)
+        # set initial derivatives to 0 for the first step
+        init_ders = np.zeros_like(self.action_space.low)
+        obs, meta = self.compute_observation(*init_ders)
         info = {**info, **meta}
         self.past_obs = obs
         obs_vector = self._get_obs(obs, meta["achieved_goal"], self.target_sample)

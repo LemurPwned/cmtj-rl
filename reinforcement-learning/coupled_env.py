@@ -16,8 +16,8 @@ from single_mtj_env import (
     opt_params,
     opt_params2,
 )
-from rewards import qfactor_reward
-from utils import postprocess_log
+from utils.rewards import qfactor_reward
+from utils.processing import postprocess_log
 from copy import deepcopy
 
 CURRENT_DISC = 100

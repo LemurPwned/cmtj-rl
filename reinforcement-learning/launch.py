@@ -2,8 +2,11 @@ import os
 from multiprocessing import freeze_support
 
 import wandb
-from coupled_env import CoupledOscillatorEnv
-from single_mtj_env import SingleOscillatorEnv
+
+# from coupled_env import CoupledOscillatorEnv
+
+# from single_mtj_env import SingleOscillatorEnv
+from envs.single_oscillator import SingleOscillatorEnv
 from stable_baselines3 import DQN, HerReplayBuffer, PPO, SAC, TD3
 from stable_baselines3.common.callbacks import EvalCallback
 from stable_baselines3.common.env_util import make_vec_env
@@ -14,8 +17,10 @@ from wandb.integration.sb3 import WandbCallback
 
 # os.environ["WANDB_MODE"] = "offline"
 
-GROUP_NAME = "SAC-baseline"
-NAME = "SAC-varfield-new-dervs-larger-angles-no-shape"
+# GROUP_NAME = "SAC-baseline"
+# NAME = "SAC-varfield-new-dervs-larger-angles-no-shape"
+GROUP_NAME = "SAC-baseline-test"
+NAME = "SAC-new-env-test"
 env_type = "single"
 
 ENABLE_HER = False
@@ -28,14 +33,70 @@ env_kwargs = {
     "int_time": 1e-12,
     "sim_time": 8e-9,
     "fdiff_eps": 0.1,
-    "discrete_action_agent": False,
+    # "discrete_action_agent": False,
     "shape_reward": False,
     "max_steps": MAX_STEPS,
 }
 if env_type == "single":
     PROJECT = "RL-mtj"
+    max_freq = 28e9
+    MAX_F = 30e9
+    target_bounds = {
+        "min": 8e9,
+        "max": max_freq,
+    }
+    # control bounds
+    control_bounds = {
+        "current_density": {
+            "min": 2e10,
+            "max": 15e10,
+        },
+        "field_magnitude": {
+            "min": 50e3,
+            "max": 850e3,
+        },
+        "theta": {
+            "min": 0,
+            "max": 85,
+        },
+        "phi": {
+            "min": 0,
+            "max": 90,
+        },
+    }
+
+    # observation bounds
+    der_bounds = {
+        f"der_{k}": {
+            "min": -MAX_F,
+            "max": MAX_F,
+        }
+        for k in control_bounds
+    }
+    observation_bounds = {
+        **control_bounds,
+        **der_bounds,
+        "df1": {
+            "min": 0,
+            "max": MAX_F,
+        },
+        "fmax": {
+            "min": 0,
+            "max": MAX_F,
+        },
+        "fdiff": {
+            "min": 0,
+            "max": MAX_F,
+        },
+    }
+
     env_cls = SingleOscillatorEnv
     env_kwargs["fdiff_eps"] = 0.1
+    env_kwargs["control_bounds"] = control_bounds
+    env_kwargs["observation_bounds"] = observation_bounds
+    env_kwargs["target_bounds"] = target_bounds
+    env_kwargs["delay_time"] = 0.1 * env_kwargs["sim_time"]
+
 elif env_type == "coupled":
     PROJECT = "RL-mtj-coupled"
     env_cls = CoupledOscillatorEnv
