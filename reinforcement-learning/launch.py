@@ -3,10 +3,8 @@ from multiprocessing import freeze_support
 
 import wandb
 
-# from coupled_env import CoupledOscillatorEnv
-
-# from single_mtj_env import SingleOscillatorEnv
 from envs.single_oscillator import SingleOscillatorEnv
+from envs.forced_oscillator import ForcedOscillatorEnv
 from stable_baselines3 import DQN, HerReplayBuffer, PPO, SAC, TD3
 from stable_baselines3.common.callbacks import EvalCallback
 from stable_baselines3.common.env_util import make_vec_env
@@ -19,9 +17,9 @@ from wandb.integration.sb3 import WandbCallback
 
 # GROUP_NAME = "SAC-baseline"
 # NAME = "SAC-varfield-new-dervs-larger-angles-no-shape"
-GROUP_NAME = "SAC-baseline-test"
+GROUP_NAME = "SAC-baseline-test-forced"
 NAME = "SAC-new-env-test"
-env_type = "single"
+env_type = "forced"
 
 ENABLE_HER = False
 goal_selection_strategy = GoalSelectionStrategy.FUTURE
@@ -91,11 +89,60 @@ if env_type == "single":
     }
 
     env_cls = SingleOscillatorEnv
+    env_kwargs["max_frequency"] = MAX_F
     env_kwargs["fdiff_eps"] = 0.1
     env_kwargs["control_bounds"] = control_bounds
     env_kwargs["observation_bounds"] = observation_bounds
     env_kwargs["target_bounds"] = target_bounds
     env_kwargs["delay_time"] = 0.1 * env_kwargs["sim_time"]
+
+elif env_type == "forced":
+    PROJECT = "RL-mtj"
+    target_bounds = {
+        "min": 3e9,
+        "max": 12e9,
+    }
+    # control bounds
+    control_bounds = {
+        "current_density": {
+            "min": 1e10,
+            "max": 6e10,
+        },
+        "field_magnitude": {
+            "min": 5e3,
+            "max": 850e3,
+        },
+        "theta": {
+            "min": 5,
+            "max": 90,
+        },
+        "phi": {
+            "min": 0,
+            "max": 45,
+        },
+    }
+
+    # observation bounds
+    observation_bounds = {
+        **control_bounds,
+        "fsync": {
+            "min": 0,
+            "max": 60e9,
+        },
+        "approx_q": {
+            "min": 0,
+            "max": 100,
+        },
+    }
+
+    env_cls = ForcedOscillatorEnv
+    env_kwargs["max_frequency"] = 60e9
+    env_kwargs["fdiff_eps"] = 0.1
+    env_kwargs["control_bounds"] = control_bounds
+    env_kwargs["observation_bounds"] = observation_bounds
+    env_kwargs["target_bounds"] = target_bounds
+    env_kwargs["delay_time"] = 0.1 * env_kwargs["sim_time"]
+
 
 elif env_type == "coupled":
     PROJECT = "RL-mtj-coupled"

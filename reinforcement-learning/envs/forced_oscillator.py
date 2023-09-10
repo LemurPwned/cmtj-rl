@@ -1,18 +1,9 @@
-import warnings
-from typing import Any, Callable, Dict, Optional, Tuple
+from typing import Any, Dict, Tuple
 
-import gym
 import numpy as np
 from cmtj import *
 from cmtj.utils import *
-from single_mtj_env import (
-    Ku1_range,
-    Ms1_range,
-    create_junction,
-    opt_params,
-    opt_params2,
-    reset_mtj,
-)
+from parameters.mtj_params import Ms1_range, Ku1_range, create_junction, opt_params2
 from utils.env_utils import *
 from utils.processing import postprocess_log, approx_qfactor
 
@@ -37,6 +28,8 @@ class ForcedOscillatorEnv(AbstractEnv):
         delay_time: float,
         fdiff_eps: float = 0.1,
         ratio: float = 0.2,
+        shape_reward: bool = False,
+        max_frequency: float = 80e9,
     ) -> None:
         super().__init__(
             max_steps=max_steps,
@@ -49,12 +42,14 @@ class ForcedOscillatorEnv(AbstractEnv):
         )
         self.ratio = ratio
         self.fdiff_eps = fdiff_eps
-        self.max_frequency = 80e9
+        self.max_frequency = max_frequency
 
         # reward parameters
         self.SYNCH_PUNISHMENT = -1
         self.TIMEOUT_PUNISHMENT = -100
-        self.shape_reward = True
+        if shape_reward:
+            raise NotImplementedError("Reward shaping not implemented")
+        self.shape_reward = shape_reward
         self.target_norm_fn = np.abs
 
     def _get_system_state(self, reward):
@@ -68,8 +63,8 @@ class ForcedOscillatorEnv(AbstractEnv):
         return {
             "Ms1": self.rng.choice(Ms1_range),
             "Ku1": self.rng.choice(Ku1_range),
-            "Ku2": self.rng.choice(Ku1_range),
-            "Ms2": self.rng.choice(Ms1_range),
+            "Ku2": opt_params2["Ku2"],
+            "Ms2": opt_params2["Ms2"],
         }
 
     def compute_reward(self, achieved_goal, desired_goal, info):
@@ -106,7 +101,6 @@ class ForcedOscillatorEnv(AbstractEnv):
             np.arange(N), np.concatenate([indx_synch, indx_low_freq, indx_timeout])
         )
         reward_vec[remaining_indx] = qfactors[remaining_indx]
-        print("Reward", reward_vec)
         if isinstance(achieved_goal, float):
             return reward_vec[0]
         return reward_vec
@@ -169,5 +163,3 @@ class ForcedOscillatorEnv(AbstractEnv):
                 ScalarDriver.getConstantDriver(H.z),
             ),
         )
-
-

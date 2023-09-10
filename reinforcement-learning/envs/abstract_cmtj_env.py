@@ -167,7 +167,8 @@ class AbstractEnv(gym.Env):
         }
         return info
 
-    def reset(self):
+    def reset(self, seed=None, options=None) -> np.ndarray:
+        super().reset(seed=seed, options=options)
         self.counter = 0
         self.device_params = self.sample_device_params()
         self.device = self.create_device(self.device_params)

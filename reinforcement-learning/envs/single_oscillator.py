@@ -7,6 +7,7 @@ from envs.abstract_cmtj_env import AbstractEnv
 from parameters.mtj_params import Ku1_range, Ms1_range, create_junction
 from utils.env_utils import *
 from utils.processing import postprocess_log
+from parameters.mtj_params import opt_params2
 
 """
 See if 
@@ -28,6 +29,7 @@ class SingleOscillatorEnv(AbstractEnv):
         fdiff_eps: float = 0.1,
         ratio: float = 0.2,
         shape_reward: bool = True,
+        max_frequency: float = 40e9,
     ) -> None:
         super().__init__(
             max_steps=max_steps,
@@ -40,7 +42,7 @@ class SingleOscillatorEnv(AbstractEnv):
         )
         self.ratio = ratio
         self.fdiff_eps = fdiff_eps
-        self.max_frequency = 80e9
+        self.max_frequency = max_frequency
 
         # reward parameters
         self.finish_reward = 100
@@ -63,8 +65,8 @@ class SingleOscillatorEnv(AbstractEnv):
         return {
             "Ms1": self.rng.choice(Ms1_range),
             "Ku1": self.rng.choice(Ku1_range),
-            "Ku2": self.rng.choice(Ku1_range),
-            "Ms2": self.rng.choice(Ms1_range),
+            "Ms2": opt_params2["Ms2"],
+            "Ku2": opt_params2["Ku2"],
         }
 
     def _get_system_state(self, reward):

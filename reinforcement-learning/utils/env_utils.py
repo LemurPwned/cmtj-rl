@@ -1,6 +1,5 @@
 import numpy as np
 from typing import Dict
-from collections import OrderedDict
 
 
 def create_bins(params: dict) -> dict:
@@ -33,11 +32,7 @@ def compute_action_derivatives(current_control_values, unnormalised_action_value
 
 def unnormalise_action_param(params, action: np.ndarray, param: str) -> np.ndarray:
     """
-    For continuous actions:
-    0 - field
-    1 - current
-    2 - theta
-    3 - phi
+    Converts the normalised action to the unnormalised action.
     """
     real_action = (action + 1) / 2
     return params[param]["min"] + real_action * (
