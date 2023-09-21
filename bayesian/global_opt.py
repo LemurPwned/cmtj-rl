@@ -1,4 +1,3 @@
-from functools import partial
 from typing import Any, Dict, List
 
 import numpy as np
@@ -15,7 +14,7 @@ class OptimisationTarget:
         ...
 
 
-class CombinedOptimisationTarget:
+class CombinedOptimisationTarget(OptimisationTarget):
     def __init__(
         self, targets: List[OptimisationTarget], weights: List[float] = None
     ) -> None:
@@ -57,8 +56,9 @@ class HeboOptimisationWrapper:
             rec = opt.suggest(n_suggestions=n_suggestions)
             opt.observe(rec, target.loss(x=rec, y=y))
             if i % progress_write == 0:
-                print(f"iteration {i}/{N}")
-
+                print(f"iteration {i}/{N}: {opt.y.min()}")
+            if len(np.unique(opt.y[-progress_write:].ravel())) == progress_write:
+                break
         print(f"Optimisation finished with: {opt.y.min()} for:")
         print(opt.best_x)
         return opt
@@ -70,7 +70,19 @@ class PSOOptimiserWrapper:
 
     def run(self, y: np.ndarray, target: OptimisationTarget):
         optimiser = ps.single.GlobalBestPSO(
-            n_particles=10, dimensions=2, options=self.cfg
+            n_particles=self.cfg["n_particles"],
+            dimensions=len(self.cfg["bounds"][0]),
+            bounds=self.cfg["bounds"],
+            options=self.cfg["options"],
         )
-        cost, pos = optimiser.optimize(partial(target.loss, y=y), iters=100)
+        try:
+            cost, pos = optimiser.optimize(
+                target.loss,
+                iters=self.cfg["iters"],
+                n_processes=self.cfg.get("n_processes", None),
+                y=y,
+            )
+        except KeyboardInterrupt:
+            print("Optimisation interrupted")
+            return optimiser
         return cost, pos
