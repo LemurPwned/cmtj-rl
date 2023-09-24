@@ -8,15 +8,13 @@ from cmtj.utils import FieldScan, mu0
 from cmtj.utils.procedures import PIMM_procedure, ResistanceParameters
 
 
-def simulate_sb(Hrange, Ms1, Ms2, Ks1, Ks2, Ku1, Ku2, K1phi, K2phi, J):
+def simulate_sb(Hrange, Ms1, Ms2, Ks1, Ks2, Ku1, Ku2, K1phi, K2phi, J, Htheta, Hphi):
     Ms1_ = Ms1 / mu0
     Ms2_ = Ms2 / mu0
     layerA = LayerSB(
         _id=0,
         thickness=0.5e-9,
-        Kv=VectorObj(
-            np.deg2rad(0.0), np.deg2rad(K1phi), Ku1
-        ),  # for the Kv only phi angle counts !
+        Kv=VectorObj(np.deg2rad(0.0), np.deg2rad(K1phi), Ku1),
         Ks=Ks1,
         Ms=Ms1_,
     )
@@ -31,9 +29,9 @@ def simulate_sb(Hrange, Ms1, Ms2, Ks1, Ks2, Ku1, Ku2, K1phi, K2phi, J):
     # we indicate the "guess" of the initial position
     # it's generally good to align it with the field, but it's not necessary
     current_position = [
-        np.deg2rad(89),
+        np.deg2rad(Htheta),
         np.deg2rad(K1phi),
-        np.deg2rad(89),
+        np.deg2rad(Htheta),
         np.deg2rad(K2phi),
     ]
     result_dictionary = defaultdict(list)
@@ -43,7 +41,7 @@ def simulate_sb(Hrange, Ms1, Ms2, Ks1, Ks2, Ku1, Ku2, K1phi, K2phi, J):
             layers=[layerA, layerB],
             J1=[J],
             J2=[0.0],
-            H=VectorObj(np.deg2rad(90), np.deg2rad(0.), Hmag),
+            H=VectorObj(np.deg2rad(Htheta), np.deg2rad(Hphi), Hmag),
         )
         # check for additional parameters in the solver
         # such as gradient convergence tolerance, max iterations, etc.
@@ -136,6 +134,6 @@ def simulate_pimm_x(
         Hoe_excitation=5e2,
         simulation_duration=10e-9,
         max_frequency=max_frequency,
-        full_output=False,
+        full_output=True,
     )
     return spectrum, freqs, output

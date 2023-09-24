@@ -43,7 +43,7 @@ def compute_sb_mse(target, Hranges, **kwargs):
     mse = 0
     if len(data["frequency"]) < len(target):
         return float("inf")
-    for i, (k, f) in enumerate(
+    for i, (_, f) in enumerate(
         groupby(zip(data["Hmag"], data["frequency"]), key=lambda x: x[0])
     ):
         # f is a list of tuples (Hmag, frequency)
@@ -58,28 +58,44 @@ class SBTarget(OptimisationTarget):
         self.Hranges = Hranges
 
     def loss(self, x, y):
+        param_values = x
         if isinstance(x, pd.DataFrame):
-            raise NotImplementedError
-        elif isinstance(x, np.ndarray):
-            mse_vals = []
-            for x_values in x:
-                mse_vals.append(
-                    compute_sb_mse(
-                        # y, self.Hranges, **dict(zip(self.cfg["names"], x_))
-                        y,
-                        self.Hranges,
-                        Ms1=x_values[0],
-                        Ms2=x_values[1],
-                        Ku1=x_values[2],
-                        Ku2=x_values[3],
-                        Ks1=x_values[4],
-                        Ks2=x_values[5],
-                        K1phi=x_values[6],
-                        K2phi=x_values[7],
-                        J=x_values[8],
-                    )
+            param_values = x[
+                [
+                    "Ms1",
+                    "Ms2",
+                    "Ku1",
+                    "Ku2",
+                    "Ks1",
+                    "Ks2",
+                    "K1phi",
+                    "K2phi",
+                    "J",
+                    "Htheta",
+                    "Hphi",
+                ]
+            ].values
+        mse_vals = []
+        for param_set in param_values:
+            mse_vals.append(
+                compute_sb_mse(
+                    # y, self.Hranges, **dict(zip(self.cfg["names"], x_))
+                    y,
+                    self.Hranges,
+                    Ms1=param_set[0],
+                    Ms2=param_set[1],
+                    Ku1=param_set[2],
+                    Ku2=param_set[3],
+                    Ks1=param_set[4],
+                    Ks2=param_set[5],
+                    K1phi=param_set[6],
+                    K2phi=param_set[7],
+                    J=param_set[8],
+                    Htheta=param_set[9],
+                    Hphi=param_set[10],
                 )
-            return np.asarray(mse_vals)
+            )
+        return np.asarray(mse_vals)
 
 
 class PimmTarget(OptimisationTarget):
@@ -88,56 +104,44 @@ class PimmTarget(OptimisationTarget):
         self.Hranges = Hranges
 
     def loss(self, x: pd.DataFrame, y):
+        param_values = x
         if isinstance(x, pd.DataFrame):
-            mse_vals = []
-            for Ms1, Ms2, Ku1, Ku2, K1theta, K2theta, K1phi, K2phi, J, alpha in zip(
-                x["Ms1"],
-                x["Ms2"],
-                x["Ku1"],
-                x["Ku2"],
-                x["K1theta"],
-                x["K2theta"],
-                x["K1phi"],
-                x["K2phi"],
-                x["J"],
-                x["alpha"],
-            ):
-                mse_vals.append(
-                    compute_pimm_mse(
-                        y,
-                        self.Hranges,
-                        Ms1=Ms1,
-                        Ms2=Ms2,
-                        Ku1=Ku1,
-                        Ku2=Ku2,
-                        K1theta=K1theta,
-                        K2theta=K2theta,
-                        K1phi=K1phi,
-                        K2phi=K2phi,
-                        J=J,
-                        alpha=alpha,
-                    )
+            param_values = x[
+                [
+                    "Ms1",
+                    "Ms2",
+                    "Ku1",
+                    "Ku2",
+                    "K1theta",
+                    "K2theta",
+                    "K1phi",
+                    "K2phi",
+                    "J",
+                    "alpha",
+                    "Htheta",
+                    "Hphi",
+                ]
+            ].values
+        mse_vals = []
+        for param_set in param_values:
+            mse_vals.append(
+                compute_pimm_mse(
+                    y,
+                    self.Hranges,
+                    Ms1=param_set[0],
+                    Ms2=param_set[1],
+                    Ku1=param_set[2],
+                    Ku2=param_set[3],
+                    K1theta=param_set[4],
+                    K2theta=param_set[5],
+                    K1phi=param_set[6],
+                    K2phi=param_set[7],
+                    J=param_set[8],
+                    alpha=param_set[9],
+                    Htheta=param_set[10],
+                    Hphi=param_set[11],
                 )
-            return np.asarray(mse_vals)
-        elif isinstance(x, np.ndarray):
-            mse_vals = []
-            for x_values in x:
-                mse_vals.append(
-                    compute_pimm_mse(
-                        y,
-                        self.Hranges,
-                        Ms1=x_values[0],
-                        Ms2=x_values[1],
-                        Ku1=x_values[2],
-                        Ku2=x_values[3],
-                        K1theta=x_values[4],
-                        K2theta=x_values[5],
-                        K1phi=x_values[6],
-                        K2phi=x_values[7],
-                        J=x_values[8],
-                        alpha=x_values[9],
-                    )
-                )
+            )
             return np.asarray(mse_vals)
 
 

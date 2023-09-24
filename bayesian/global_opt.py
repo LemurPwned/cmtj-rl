@@ -52,13 +52,15 @@ class HeboOptimisationWrapper:
         progress_write: int = 10,
     ):
         opt = HEBO(self.space)
-        for i in range(1, N + 1):
-            rec = opt.suggest(n_suggestions=n_suggestions)
-            opt.observe(rec, target.loss(x=rec, y=y))
-            if i % progress_write == 0:
-                print(f"iteration {i}/{N}: {opt.y.min()}")
-            if len(np.unique(opt.y[-progress_write:].ravel())) == progress_write:
-                break
+        try:
+            for i in range(1, N + 1):
+                rec = opt.suggest(n_suggestions=n_suggestions)
+                opt.observe(rec, target.loss(x=rec, y=y))
+                if i % progress_write == 0:
+                    print(f"###\niteration {i}/{N}: {opt.y.min()}\n###")
+        except KeyboardInterrupt:
+            print("Optimisation interrupted")
+            return opt
         print(f"Optimisation finished with: {opt.y.min()} for:")
         print(opt.best_x)
         return opt
@@ -84,5 +86,5 @@ class PSOOptimiserWrapper:
             )
         except KeyboardInterrupt:
             print("Optimisation interrupted")
-            return optimiser
+            return optimiser.swarm.best_cost, optimiser.swarm.best_pos
         return cost, pos
