@@ -58,11 +58,13 @@ class HeboOptimisationWrapper:
                 opt.observe(rec, target.loss(x=rec, y=y))
                 if i % progress_write == 0:
                     print(f"###\niteration {i}/{N}: {opt.y.min()}\n###")
+                    print(f"best x: ")
+                    print(opt.best_x.iloc[0].to_dict())
+                    print(f"best y: {opt.best_y}")
         except KeyboardInterrupt:
             print("Optimisation interrupted")
             return opt
-        print(f"Optimisation finished with: {opt.y.min()} for:")
-        print(opt.best_x)
+        print(f"Optimisation finished with: {opt.y.min()} for: {opt.best_x}")
         return opt
 
 

@@ -56,25 +56,34 @@ class SBTarget(OptimisationTarget):
     def __init__(self, Hranges) -> None:
         super().__init__()
         self.Hranges = Hranges
+        self.name_order = [
+            "Ms1",
+            "Ms2",
+            "Ku1",
+            "Ku2",
+            "Ks1",
+            "Ks2",
+            "K1phi",
+            "K2phi",
+            "J",
+            "Htheta",
+            "Hphi",
+        ]
 
     def loss(self, x, y):
         param_values = x
         if isinstance(x, pd.DataFrame):
-            param_values = x[
-                [
-                    "Ms1",
-                    "Ms2",
-                    "Ku1",
-                    "Ku2",
-                    "Ks1",
-                    "Ks2",
-                    "K1phi",
-                    "K2phi",
-                    "J",
-                    "Htheta",
-                    "Hphi",
-                ]
-            ].values
+            param_values = x.to_dict("records")
+        elif isinstance(x, np.ndarray) or isinstance(x, list):
+            new_param_vals = []
+            for param_set in x:
+                assert len(param_set) == len(
+                    self.name_order
+                ), f"{len(param_set)} != {len(self.name_order)}"
+                new_param_vals.append(dict(zip(self.name_order, param_set)))
+            param_values = new_param_vals
+        else:
+            raise ValueError(f"Cannot handle type {type(x)}")
         mse_vals = []
         for param_set in param_values:
             mse_vals.append(
@@ -82,17 +91,7 @@ class SBTarget(OptimisationTarget):
                     # y, self.Hranges, **dict(zip(self.cfg["names"], x_))
                     y,
                     self.Hranges,
-                    Ms1=param_set[0],
-                    Ms2=param_set[1],
-                    Ku1=param_set[2],
-                    Ku2=param_set[3],
-                    Ks1=param_set[4],
-                    Ks2=param_set[5],
-                    K1phi=param_set[6],
-                    K2phi=param_set[7],
-                    J=param_set[8],
-                    Htheta=param_set[9],
-                    Hphi=param_set[10],
+                    **param_set,
                 )
             )
         return np.asarray(mse_vals)
@@ -102,47 +101,43 @@ class PimmTarget(OptimisationTarget):
     def __init__(self, Hranges) -> None:
         super().__init__()
         self.Hranges = Hranges
+        self.name_order = [
+            "Ms1",
+            "Ms2",
+            "Ku1",
+            "Ku2",
+            "K1theta",
+            "K2theta",
+            "K1phi",
+            "K2phi",
+            "J",
+            "alpha",
+            "Htheta",
+            "Hphi",
+        ]
 
-    def loss(self, x: pd.DataFrame, y):
+    def loss(self, x, y):
         param_values = x
         if isinstance(x, pd.DataFrame):
-            param_values = x[
-                [
-                    "Ms1",
-                    "Ms2",
-                    "Ku1",
-                    "Ku2",
-                    "K1theta",
-                    "K2theta",
-                    "K1phi",
-                    "K2phi",
-                    "J",
-                    "alpha",
-                    "Htheta",
-                    "Hphi",
-                ]
-            ].values
+            param_values = x.to_dict("records")
+        elif isinstance(x, np.ndarray):
+            new_param_vals = []
+            for param_set in x:
+                assert len(param_set) == len(
+                    self.name_order
+                ), f"{len(param_set)} != {len(self.name_order)}"
+                new_param_vals.append(dict(zip(self.name_order, param_set)))
+            param_values = new_param_vals
         mse_vals = []
         for param_set in param_values:
             mse_vals.append(
                 compute_pimm_mse(
                     y,
                     self.Hranges,
-                    Ms1=param_set[0],
-                    Ms2=param_set[1],
-                    Ku1=param_set[2],
-                    Ku2=param_set[3],
-                    K1theta=param_set[4],
-                    K2theta=param_set[5],
-                    K1phi=param_set[6],
-                    K2phi=param_set[7],
-                    J=param_set[8],
-                    alpha=param_set[9],
-                    Htheta=param_set[10],
-                    Hphi=param_set[11],
+                    **param_set,
                 )
             )
-            return np.asarray(mse_vals)
+        return np.asarray(mse_vals)
 
 
 class RxxTarget(OptimisationTarget):

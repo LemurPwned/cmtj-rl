@@ -155,8 +155,9 @@ if MODE == "HEBO":
         ),
         N=int(50000),
         n_suggestions=16,
+        progress_write=1,
     )
-    print(opt.y.min())
+    print(opt.y.min(), opt.best_x, opt.best_y)
 elif MODE == "PSO":
     sb_bounds = (
         np.array([0.3, 0.3, 1e2, 1e2, 1e2, 1e2, 0, 0, 0, 88, 0]),

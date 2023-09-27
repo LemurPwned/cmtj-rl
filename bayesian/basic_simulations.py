@@ -46,7 +46,9 @@ def simulate_sb(Hrange, Ms1, Ms2, Ks1, Ks2, Ku1, Ku2, K1phi, K2phi, J, Htheta, H
         # check for additional parameters in the solver
         # such as gradient convergence tolerance, max iterations, etc.
         # also in the solver there are root finding parameters
-        (t1, p1, t2, p2), frequencies = solver.solve(init_position=current_position)
+        (t1, p1, t2, p2), frequencies = solver.solve(
+            init_position=current_position, perturbation=1e-4
+        )
         # frequencies are already in GHz
         for frequency in frequencies:
             result_dictionary["frequency"].append(frequency)
