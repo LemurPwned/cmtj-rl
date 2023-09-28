@@ -87,14 +87,11 @@ def simulate_pimm_x(
     Compute the current scan. 
     The facing area is thickness x width
     """
-    HDL = 0
-    HFL = 0
 
     Kdir1 = FieldScan.angle2vector(K1theta, K1phi)
     Kdir2 = FieldScan.angle2vector(K2theta, K2phi)
-    pdir1 = CVector(0, 1.0, 0.0)
-    pdir2 = CVector(0, -1.0, 0.0)
-    layer_free = Layer.createSOTLayer(
+
+    layer_free = Layer(
         id="free",
         mag=Kdir1,
         anis=Kdir1,
@@ -103,11 +100,9 @@ def simulate_pimm_x(
         cellSurface=0,
         demagTensor=demagTensor,
         damping=alpha,
-        dampingLikeTorque=HDL,
-        fieldLikeTorque=HFL,
     )
 
-    layer_bottom = Layer.createSOTLayer(
+    layer_bottom = Layer(
         id="bottom",
         mag=Kdir2,
         anis=Kdir2,
@@ -116,14 +111,11 @@ def simulate_pimm_x(
         cellSurface=0,
         demagTensor=demagTensor,
         damping=alpha,
-        dampingLikeTorque=HDL,
-        fieldLikeTorque=HFL,
     )
     j = Junction([layer_free, layer_bottom])
     j.setLayerAnisotropyDriver("free", ScalarDriver.getConstantDriver(Ku1))
     j.setLayerAnisotropyDriver("bottom", ScalarDriver.getConstantDriver(Ku2))
-    j.setLayerReferenceLayer("free", pdir1)
-    j.setLayerReferenceLayer("bottom", pdir2)
+
     j.setIECDriver("free", "bottom", ScalarDriver.getConstantDriver(J))
     rp = ResistanceParameters(
         Rxx0=100, Rxy0=1, Rsmr=-0.46, Rahe=-2.7, Ramr=-0.24, l=30, w=20
@@ -131,10 +123,10 @@ def simulate_pimm_x(
     spectrum, freqs, output = PIMM_procedure(
         j,
         Hrange,
-        1e-12,
+        1e-13,
         resistance_params=[rp, rp],
-        Hoe_excitation=5e2,
-        simulation_duration=10e-9,
+        Hoe_excitation=5e3,
+        simulation_duration=12e-9,
         max_frequency=max_frequency,
         full_output=True,
     )
