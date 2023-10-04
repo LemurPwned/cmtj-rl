@@ -126,7 +126,7 @@ def simulate_and_interpolate(
 
     shared = uuid.uuid4().hex
     print("Got result", shared)
-    np.savez(dr / spectra_name / f"{shared}.npz", spectrum=spectrum)
+    np.savez(dr / spectra_name / f"{shared}.npz", spectrum=Z)
     json.dump(
         arg_dict,
         open(dr / gt_name / f"{shared}.json", "w"),
@@ -146,19 +146,19 @@ if __name__ == "__main__":
     np.random.seed(42)
 
     dr = Path("./data")
-    spectra_name = "spectra-wide"
-    gt_name = "GT-wide"
+    spectra_name = "spectra-wide-interpolated"
+    gt_name = "GT-wide-interpolated"
     os.makedirs(dr, exist_ok=True)
     os.makedirs(dr / gt_name, exist_ok=True)
     os.makedirs(dr / spectra_name, exist_ok=True)
 
     N = 8
 
-    Ms1 = np.linspace(0.2, 1.8, N)
-    Ms2 = np.linspace(0.2, 1.8, N)
-    J = np.linspace(-1e-3, 1e-3, N)
-    Ku1 = np.linspace(10e2, 1000e3, N)
-    Ku2 = np.linspace(10e2, 1000e3, N)
+    Ms1 = np.linspace(0.2, 1.8, 6)
+    Ms2 = np.linspace(0.2, 1.8, 6)
+    J = np.linspace(-1e-3, 1e-3, 5)
+    Ku1 = np.linspace(10e2, 1000e3, 8)
+    Ku2 = np.linspace(10e2, 1000e3, 8)
     K1theta = [0, 90]
     K2theta = [0, 90]
 
@@ -223,8 +223,7 @@ if __name__ == "__main__":
         )
     )
     # print(f"Converted to list of len {len(iterable_dicts)}")
-    with Pool(5) as pool:
+    with Pool(32) as pool:
         results = pool.map_async(base_fn, iterable_dicts)
-        Nparams = 5
         for i, out in enumerate(results.get()):
             print("Got result", i, out, flush=True)
