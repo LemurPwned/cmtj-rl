@@ -1,18 +1,18 @@
 import os
 import uuid
 from functools import partial
-from itertools import product
+from itertools import product, combinations
 from pathlib import Path
 from typing import List
 
 import numpy as np
-import scienceplots
 import ujson as json
 from cmtj import CVector, Junction, Layer, ScalarDriver
 from cmtj.utils import FieldScan
 from cmtj.utils.procedures import PIMM_procedure, ResistanceParameters
 from scipy.interpolate import LinearNDInterpolator
-from tqdm import tqdm
+
+MODE = "INVARIANT"
 
 
 def simulate_pimm(
@@ -95,19 +95,17 @@ def simulate_and_interpolate(
     alpha: float = 1e-5,
     K1phi: float = 0,
     K2phi: float = 0,
-    max_frequency: float = 40e9,
 ):
     arg_dict = locals()
 
     spectrum, freqs = simulate_pimm(
-        # out_locals = simulate_pimm(
         Hvecs=Hvecs,
         th1=th1,
         th2=th2,
         alpha=alpha,
         K1phi=K1phi,
         K2phi=K2phi,
-        max_frequency=max_frequency,
+        max_frequency=max_f,
         **variable_params,
     )
 
@@ -123,7 +121,7 @@ def simulate_and_interpolate(
     Z = Z.reshape(H.shape)
     del arg_dict["Hscan"]
     del arg_dict["Hvecs"]
-
+    # return Z, freqs
     shared = uuid.uuid4().hex
     print("Got result", shared)
     np.savez(dr / spectra_name / f"{shared}.npz", spectrum=Z)
@@ -140,14 +138,75 @@ def product_dict(inp):
     return (dict(zip(inp.keys(), values)) for values in product(*inp.values()))
 
 
+def invariant_param_generation():
+    """Skips symmetric layers"""
+    Ms = np.linspace(0.2, 1.8, 6)
+    Ku = np.linspace(5e3, 5e6, 8)
+    K1theta = [0, 90]
+    J = np.linspace(-3e-4, 3e-4, 3)
+    all_tuples = list(product(Ms, Ku, K1theta))
+    all_two_layer_combs = list(combinations(all_tuples, 2))
+    all_tuples_J = list(product(all_two_layer_combs, J))
+    param_dicts = []
+    for pair in all_tuples_J:
+        Ms1 = pair[0][0][0]
+        Ms2 = pair[0][1][0]
+        if Ms1 > Ms2:
+            param_dicts.append(
+                {
+                    "Ms1": pair[0][0][0],
+                    "Ms2": pair[0][1][0],
+                    "Ku1": pair[0][0][1],
+                    "Ku2": pair[0][1][1],
+                    "K1theta": pair[0][0][2],
+                    "K2theta": pair[0][1][2],
+                    "J": pair[-1],
+                }
+            )
+        else:
+            param_dicts.append(
+                {
+                    "Ms2": pair[0][0][0],
+                    "Ms1": pair[0][1][0],
+                    "Ku2": pair[0][0][1],
+                    "Ku1": pair[0][1][1],
+                    "K2theta": pair[0][0][2],
+                    "K1theta": pair[0][1][2],
+                    "J": pair[-1],
+                }
+            )
+    return param_dicts
+
+
+def variant_param_generation():
+    Ms1 = np.linspace(0.2, 1.8, 6)
+    Ms2 = np.linspace(0.2, 1.8, 6)
+    J = np.linspace(-3e-4, 3e-4, 5)
+    Ku1 = np.linspace(10e2, 1000e3, 8)
+    Ku2 = np.linspace(10e2, 1000e3, 8)
+    K1theta = [0, 90]
+    K2theta = [0, 90]
+    return product_dict(
+        dict(
+            Ms1=Ms1,
+            Ku1=Ku1,
+            Ms2=Ms2,
+            Ku2=Ku2,
+            J=J,
+            K1theta=K1theta,
+            K2theta=K2theta,
+        )
+    )
+
+
 if __name__ == "__main__":
     from multiprocessing import Pool
 
     np.random.seed(42)
 
     dr = Path("./data")
-    spectra_name = "spectra-wide-interpolated"
-    gt_name = "GT-wide-interpolated"
+    spectra_name = "spectra-wide-interpolated-invariant2"
+    gt_name = "GT-wide-interpolated-invariant2"
     os.makedirs(dr, exist_ok=True)
     os.makedirs(dr / gt_name, exist_ok=True)
     os.makedirs(dr / spectra_name, exist_ok=True)
@@ -156,7 +215,7 @@ if __name__ == "__main__":
 
     Ms1 = np.linspace(0.2, 1.8, 6)
     Ms2 = np.linspace(0.2, 1.8, 6)
-    J = np.linspace(-1e-3, 1e-3, 5)
+    J = np.linspace(-3e-4, 3e-4, 5)
     Ku1 = np.linspace(10e2, 1000e3, 8)
     Ku2 = np.linspace(10e2, 1000e3, 8)
     K1theta = [0, 90]
@@ -174,7 +233,7 @@ if __name__ == "__main__":
         th1=1.0e-9,
         th2=2.5e-9,
         Hmax=500e3,
-        max_f=80e9,
+        max_f=60e9,
         Ninter=150,
         K1phi=0,
         K2phi=0,
@@ -211,19 +270,14 @@ if __name__ == "__main__":
         Hscan=Hscan,
         **constant_params,
     )
-    iterable_dicts = product_dict(
-        dict(
-            Ms1=Ms1,
-            Ku1=Ku1,
-            Ms2=Ms2,
-            Ku2=Ku2,
-            J=J,
-            K1theta=K1theta,
-            K2theta=K2theta,
-        )
-    )
-    # print(f"Converted to list of len {len(iterable_dicts)}")
-    with Pool(32) as pool:
+    if MODE.upper() == "INVARIANT":
+        print("Generating layer invariant parameters...")
+        iterable_dicts = invariant_param_generation()
+    else:
+        print("Generating non-invariant parameters...")
+        iterable_dicts = variant_param_generation()
+    print(f"Converted to list of len {len(iterable_dicts)}")
+    with Pool(48) as pool:
         results = pool.map_async(base_fn, iterable_dicts)
         for i, out in enumerate(results.get()):
             print("Got result", i, out, flush=True)
