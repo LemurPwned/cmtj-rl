@@ -14,6 +14,7 @@ import torch.nn as nn
 import torch.nn.functional as F
 import torchvision.transforms as transforms
 import ujson
+from new_resnet import resnet18_drop
 from torch.utils.data import DataLoader, Dataset, random_split
 from torchvision import models
 from utils import (
@@ -26,6 +27,20 @@ from utils import (
 import wandb
 
 
+class AddGaussianNoise(object):
+    def __init__(self, mean=0.0, std=1.0):
+        self.std = std
+        self.mean = mean
+
+    def __call__(self, tensor):
+        return tensor + torch.randn(tensor.size()) * self.std + self.mean
+
+    def __repr__(self):
+        return self.__class__.__name__ + "(mean={0}, std={1})".format(
+            self.mean, self.std
+        )
+
+
 class VariantMode(Enum):
     INVARIANT = 1
     VARIANT = 2
@@ -34,6 +49,7 @@ class VariantMode(Enum):
 class NetType(Enum):
     MLP = 0
     CNN = 1
+    VGG = 2
 
 
 os.environ["WANDB_MODE"] = "offline"
@@ -109,7 +125,7 @@ class PhysicsDataset(Dataset):
                 "r",
             )
         )["variable_params"]
-        if self.mode == NetType.CNN:
+        if self.mode == NetType.CNN or self.mode == NetType.VGG:
             pdata = torch.tensor(pdata, dtype=torch.float).unsqueeze(0)
         elif self.mode == NetType.MLP:
             pdata = torch.tensor(
@@ -149,6 +165,7 @@ class BaseModel(pl.LightningModule):
         in_keys: List[str] = GUESS_KEYS,
         variant_mode: VariantMode = VariantMode.INVARIANT,
         head_mode: bool = True,
+        lr_decrease: int = 35,
     ):
         super().__init__()
         self.save_hyperparameters()
@@ -235,7 +252,11 @@ class BaseModel(pl.LightningModule):
 
     def configure_optimizers(self):
         opt = torch.optim.AdamW(self.parameters(), lr=self.hparams.lr)
-        return opt
+        # decreases by a factor of 10
+        scheduler = torch.optim.lr_scheduler.StepLR(
+            opt, step_size=self.hparams.lr_decrease, gamma=0.1
+        )
+        return [opt], [scheduler]
 
     def _construct_heads(self, first_dim: int, keys) -> nn.ModuleDict:
         heads = {}
@@ -293,7 +314,10 @@ class ResnetFinetune(BaseModel):
         super().__init__(
             lr=lr, loss_type=loss_type, variant_mode=variant_mode, head_mode=head_mode
         )
-        self.model = models.resnet18(weights=None)
+        # self.model = models.resnet18(weights=None)
+
+        self.model = resnet18_drop()
+
         self.model.conv1 = nn.Conv2d(
             1, 64, kernel_size=(7, 7), stride=(2, 2), padding=(3, 3), bias=False
         )
@@ -303,6 +327,38 @@ class ResnetFinetune(BaseModel):
         else:
             self.model.fc = nn.Linear(512, 256)
             self.heads = self._construct_heads(first_dim=256, keys=keys)
+
+    def forward(self, x):
+        x = self.model(x)
+        if self.head_mode:
+            actv = F.relu(x)
+            return {k: F.softmax(self.heads[k](actv), dim=1) for k in self.heads}
+        return x
+
+
+class VGGFinetune(BaseModel):
+    def __init__(
+        self,
+        n_output: int,
+        lr: float,
+        loss_type: str = "mse",
+        head_mode: bool = True,
+        keys: list = GUESS_KEYS,
+        variant_mode: VariantMode = VariantMode.INVARIANT,
+    ) -> None:
+        super().__init__(
+            lr=lr, loss_type=loss_type, variant_mode=variant_mode, head_mode=head_mode
+        )
+        self.model = models.vgg11_bn(weights=None)
+        self.model.features[0] = nn.Conv2d(
+            1, 64, kernel_size=(3, 3), stride=(1, 1), padding=(1, 1), bias=False
+        )
+        self.head_mode = head_mode
+        if not head_mode:
+            self.model.classifier[-1] = nn.Linear(4096, n_output)
+        else:
+            self.model.classifier[-1] = nn.Linear(4096, 512)
+            self.heads = self._construct_heads(first_dim=512, keys=keys)
 
     def forward(self, x):
         x = self.model(x)
@@ -323,8 +379,14 @@ if __name__ == "__main__":
     if head_mode:
         loss_type = "ce"
 
-    lr = 1e-5
-    transform = None
+    lr = 1e-4
+    transform = transforms.Compose(
+        [
+            transforms.Normalize(mean=[-2.7122], std=[9.0594]),
+            # transforms.RandomCrop(size=(100, 100)),
+            AddGaussianNoise(0.0, 1.0),
+        ]
+    )
     if mode == NetType.CNN:
         model = ResnetFinetune(
             n_output=len(in_keys),
@@ -334,11 +396,16 @@ if __name__ == "__main__":
             variant_mode=variant_mode,
             keys=in_keys,
         )
-        transform = transforms.Compose(
-            [
-                transforms.Normalize(mean=[-2.7122], std=[9.0594]),
-            ]
+    elif mode == NetType.VGG:
+        model = VGGFinetune(
+            n_output=len(in_keys),
+            lr=lr,
+            head_mode=head_mode,
+            loss_type=loss_type,
+            variant_mode=variant_mode,
+            keys=in_keys,
         )
+
     elif mode == NetType.MLP:
         model = PhysicsModel(
             in_feature=150 * 150,
@@ -349,6 +416,7 @@ if __name__ == "__main__":
             loss_type=loss_type,
             variant_mode=variant_mode,
         )
+        transform = None
     else:
         raise ValueError("Unknown net mode")
 
@@ -413,7 +481,7 @@ if __name__ == "__main__":
     trainer.fit(model, train_dataloader, val_dataloaders=val_dataloader)
     trainer.test(dataloaders=test_dataloader)
     best_ckpt = trainer.checkpoint_callback.best_model_path
-    if mode == NetType.CNN:
+    if mode == NetType.CNN or mode == NetType.VGG:
         model = ResnetFinetune.load_from_checkpoint(best_ckpt)
     elif mode == NetType.MLP:
         model = PhysicsModel.load_from_checkpoint(best_ckpt)
