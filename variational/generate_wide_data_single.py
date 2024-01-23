@@ -7,11 +7,11 @@ from pathlib import Path
 from typing import List
 
 import numpy as np
-import ujson as json
-from cmtj import CVector, Junction, Layer, ScalarDriver
+from cmtj import CVector, Junction, Layer, ScalarDriver, AxialDriver
 from cmtj.utils import FieldScan
 from cmtj.utils.procedures import PIMM_procedure, ResistanceParameters
 from scipy.interpolate import LinearNDInterpolator
+from collections import defaultdict
 
 MODE = "INVARIANT"
 
@@ -23,6 +23,7 @@ def simulate_loop(
     Ms1: float,
     Ku1: float,
     th1: float,
+    N: int = 30,
     alpha: float = 1e-5,
     K1theta: float = 0,
     K1phi: float = 0,
@@ -134,6 +135,56 @@ def simulate_pimm(
     return spectrum, freqs
 
 
+def generate_loops(
+    variable_params: dict,
+    *,
+    Nfield,
+    Hmax,
+    th1: float,
+    Htheta: float,
+    Hphi: float,
+    alpha: float = 1e-5,
+    K1phi: float = 0,
+):
+    arg_dict = locals()
+    loop = simulate_loop(
+        Hmax=Hmax,
+        Htheta=Htheta,
+        Hphi=Hphi,
+        th1=th1,
+        N=Nfield,
+        alpha=alpha,
+        K1phi=K1phi,
+        **variable_params,
+    )
+    Hscan, Hvecs = FieldScan.amplitude_scan(
+        -Hmax,
+        Hmax,
+        Nfield,
+        Htheta,
+        Hphi,
+    )
+    spectrum, freqs = simulate_pimm(
+        Hvecs=Hvecs,
+        th1=th1,
+        alpha=alpha,
+        K1phi=K1phi,
+        max_frequency=60e9,
+        **variable_params,
+    )
+
+    # return Z, freqs
+    shared = uuid.uuid4().hex
+    print("Got result", shared)
+    np.savez(
+        dr / spectra_name / f"{shared}.npz",
+        loop=loop,
+        spectrum=spectrum,
+        arg_dict=arg_dict,
+    )
+    return shared
+
+
 def simulate_and_interpolate(
     variable_params: dict,
     *,
@@ -147,7 +198,6 @@ def simulate_and_interpolate(
 ):
     arg_dict = locals()
     spectra = []
-    angles = ((88, 43), (43, 88))
     Hscan, Hvecs = FieldScan.amplitude_scan(
         -Hmax,
         Hmax,
@@ -211,17 +261,17 @@ def product_dict(inp):
 
 def invariant_param_generation():
     """Skips symmetric layers"""
-    Ms = np.linspace(0.2, 1.8, 50)
-    Ku = np.linspace(5e3, 5e6, 50)
+    Ms = np.linspace(0.2, 2.0, 20)
+    Ku = np.linspace(5e3, 5e7, 20)
     K1theta = [0, 90, 45]
     all_tuples = list(product(Ms, Ku, K1theta))
     param_dicts = [
         {k: v for k, v in zip(["Ms1", "Ku1", "K1theta"], pair)} for pair in all_tuples
     ]
     # add small noise
-    for d in param_dicts:
-        d["Ms1"] += np.random.normal(0, 0.01)
-        d["Ku1"] += np.random.normal(0, 1e3)
+    # for d in param_dicts:
+    #     d["Ms1"] += np.random.normal(0, 0.01)
+    #     d["Ku1"] += np.random.normal(0, 1e3)
 
     return param_dicts
 
@@ -233,23 +283,23 @@ if __name__ == "__main__":
     np.random.seed(42)
 
     dr = Path("./data")
-    spectra_name = "single-spectra-double-angle-noise"
+    spectra_name = "single-layer-loops"
     shutil.rmtree(dr / spectra_name, ignore_errors=True)
     os.makedirs(dr, exist_ok=True)
     os.makedirs(dr / spectra_name, exist_ok=True)
 
     Htheta = 90
     Hphi = 45
-    Nfield = 30
+    Nfield = 60
     constant_params = dict(
         th1=1.0e-9,
-        Hmax=500e3,
+        Hmax=1000e3,
         max_f=60e9,
         Ninter=80,
         K1phi=0,
         alpha=5e-3,
     )
-
+    MODE = "loops"
     """Param order is
     Hvecs: List[CVector],
     Ms1: float,
@@ -259,15 +309,26 @@ if __name__ == "__main__":
     K1phi: float = 0,
     max_frequency: float = 40e9,
     """
-
-    print("Done with shuffling")
-    base_fn = partial(
-        simulate_and_interpolate,
-        Nfield=Nfield,
-        **constant_params,
-    )
-    print("Generating layer invariant parameters...")
     iterable_dicts = invariant_param_generation()
+    if MODE == "spectrum":
+        print("Done with shuffling")
+        base_fn = partial(
+            simulate_and_interpolate,
+            Nfield=Nfield,
+            **constant_params,
+        )
+        print("Generating layer invariant parameters...")
+
+    elif MODE == "loops":
+        del constant_params["Ninter"]
+        del constant_params["max_f"]
+        base_fn = partial(
+            generate_loops,
+            Nfield=Nfield,
+            **constant_params,
+            Htheta=Htheta,
+            Hphi=Hphi,
+        )
     print(f"Converted to list of len {len(iterable_dicts)}")
     with Pool(48) as pool:
         results = pool.map_async(base_fn, iterable_dicts)

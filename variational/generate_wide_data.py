@@ -7,10 +7,11 @@ from typing import List
 
 import numpy as np
 import ujson as json
-from cmtj import CVector, Junction, Layer, ScalarDriver
+from cmtj import CVector, Junction, Layer, ScalarDriver, AxialDriver, NullDriver
 from cmtj.utils import FieldScan
 from cmtj.utils.procedures import PIMM_procedure, ResistanceParameters
 from scipy.interpolate import LinearNDInterpolator
+from collections import defaultdict
 
 MODE = "INVARIANT"
 
@@ -30,6 +31,7 @@ def simulate_pimm(
     K1phi: float = 0,
     K2phi: float = 0,
     max_frequency: float = 40e9,
+    loops: bool = False,
 ) -> Junction:
     demagTensor = [
         CVector(0.0, 0.0, 0.0),
@@ -79,6 +81,45 @@ def simulate_pimm(
         max_frequency=max_frequency,
         full_output=False,
     )
+    if loops:
+        m_h_loop = defaultdict(list)
+        normalising_factor = np.sum([layer.thickness * layer.Ms for layer in j.layers])
+        for i, H in enumerate(Hvecs):
+            j.clearLog()
+            j.setLayerExternalFieldDriver(
+                "all",
+                AxialDriver(
+                    ScalarDriver.getConstantDriver(H[0]),
+                    ScalarDriver.getConstantDriver(H[1]),
+                    ScalarDriver.getConstantDriver(H[2]),
+                ),
+            )
+            j.runSimulation(12e-9, 1e-13, 1e-13)
+            log = j.getLog()
+            m_traj = np.asarray(
+                [
+                    np.asarray(
+                        [
+                            log[f"{layer.id}_mx"],
+                            log[f"{layer.id}_my"],
+                            log[f"{layer.id}_mz"],
+                        ]
+                    )
+                    * layer.thickness
+                    * layer.Ms
+                    / normalising_factor
+                    for layer in j.layers
+                ]
+            )
+            m = m_traj[:, :, -100:]  # all layers, all x, y, z, last 100 steps
+            m = np.mean(m, axis=-1)  # average over time
+            m = np.mean(m, axis=0)  # average over layers
+            m_h_loop["H"].append(Hscan[i])
+            m_h_loop["mx"].append(m[0])
+            m_h_loop["my"].append(m[1])
+            m_h_loop["mz"].append(m[2])
+        return spectrum, freqs, m_h_loop
+
     return spectrum, freqs
 
 
@@ -98,7 +139,7 @@ def simulate_and_interpolate(
 ):
     arg_dict = locals()
 
-    spectrum, freqs = simulate_pimm(
+    spectrum, freqs, loops = simulate_pimm(
         Hvecs=Hvecs,
         th1=th1,
         th2=th2,
@@ -107,6 +148,7 @@ def simulate_and_interpolate(
         K2phi=K2phi,
         max_frequency=max_f,
         **variable_params,
+        loops=True,
     )
 
     Horg, Forg = np.meshgrid(Hscan, freqs)
@@ -124,12 +166,8 @@ def simulate_and_interpolate(
     # return Z, freqs
     shared = uuid.uuid4().hex
     print("Got result", shared)
-    np.savez(dr / spectra_name / f"{shared}.npz", spectrum=Z)
-    json.dump(
-        arg_dict,
-        open(dr / gt_name / f"{shared}.json", "w"),
-        indent=4,
-        sort_keys=True,
+    np.savez(
+        dr / spectra_name / f"{shared}.npz", loops=loops, arg_dict=arg_dict, spectrum=Z
     )
     return shared
 
@@ -205,10 +243,7 @@ if __name__ == "__main__":
     np.random.seed(42)
 
     dr = Path("./data")
-    spectra_name = "spectra-wide-interpolated-invariant2"
-    gt_name = "GT-wide-interpolated-invariant2"
-    os.makedirs(dr, exist_ok=True)
-    os.makedirs(dr / gt_name, exist_ok=True)
+    spectra_name = "two-layer-loops"
     os.makedirs(dr / spectra_name, exist_ok=True)
 
     N = 8

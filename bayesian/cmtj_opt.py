@@ -44,10 +44,8 @@ def compute_sb_mse(target, Hranges, **kwargs):
     if len(data["frequency"]) < len(target):
         return float("inf")
 
-    # more half of the frequencies are degenerate
-    if len(np.unique(data["frequency"])) < (len(data["frequency"]) / 2):
+    if len(data["frequency"]) < len(target):
         return float("inf")
-
     for i, (_, f) in enumerate(
         groupby(zip(data["Hmag"], data["frequency"]), key=lambda x: x[0])
     ):

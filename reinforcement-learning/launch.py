@@ -17,9 +17,13 @@ from wandb.integration.sb3 import WandbCallback
 
 # GROUP_NAME = "SAC-baseline"
 # NAME = "SAC-varfield-new-dervs-larger-angles-no-shape"
-GROUP_NAME = "SAC-baseline-test-forced"
-NAME = "SAC-new-env-test"
-env_type = "forced"
+ALG= 'SAC'
+ALG = 'PPO'
+GROUP_NAME = f"{ALG}-baseline-test-single"
+NAME = f"{ALG}-new-env-test"
+# env_type = "forced"
+env_type = "single"
+
 
 ENABLE_HER = False
 goal_selection_strategy = GoalSelectionStrategy.FUTURE
@@ -159,33 +163,42 @@ elif env_type == "toy":
     }
 else:
     raise ValueError(f"Unknown env type {env_type}")
+if ALG == "SAC":
+    net_config = {
+        "gamma": 0.98,
+        "learning_rate": 2e-3,
+        # "learning_rate": 0.006261087280821228,
+        # "batch_size": 128,
+        # "buffer_size": 100000,
+        "buffer_size": 50000,
+        # "exploration_final_eps": 0.007400665335309409,
+        # "exploration_fraction": 0.4680459255361782,
+        "target_update_interval": 1000,
+        "learning_starts": 1000,
+        # "learning_starts": 0,
+        "policy_kwargs": dict(net_arch=[64, 64]),
+        # "exploration_fraction": 0.08,
+        # "exploration_final_eps": 0.07,
+        # "target_update_interval": 600,
+        # "learning_starts": 1000,
+        # "buffer_size": 10000,
+        # "gamma": 0.9999,
+        # "batch_size": 512,
+        # "learning_rate": 1e-4,
+        # "policy_kwargs": dict(net_arch=[64, 64]),
+        "tau": 0.01,
+        "seed": 2,
+        "device": DEVICE,
+    }
+elif ALG == "PPO":
+    net_config = {
+        "gamma": 0.98,
+        "learning_rate": 2e-3,
+                "seed": 2,
+                        "policy_kwargs": dict(net_arch=[64, 64]),
 
-net_config = {
-    "gamma": 0.98,
-    "learning_rate": 2e-3,
-    # "learning_rate": 0.006261087280821228,
-    # "batch_size": 128,
-    # "buffer_size": 100000,
-    "buffer_size": 50000,
-    # "exploration_final_eps": 0.007400665335309409,
-    # "exploration_fraction": 0.4680459255361782,
-    "target_update_interval": 1000,
-    "learning_starts": 1000,
-    # "learning_starts": 0,
-    "policy_kwargs": dict(net_arch=[64, 64]),
-    # "exploration_fraction": 0.08,
-    # "exploration_final_eps": 0.07,
-    # "target_update_interval": 600,
-    # "learning_starts": 1000,
-    # "buffer_size": 10000,
-    # "gamma": 0.9999,
-    # "batch_size": 512,
-    # "learning_rate": 1e-4,
-    # "policy_kwargs": dict(net_arch=[64, 64]),
-    "tau": 0.01,
-    "seed": 2,
-    "device": DEVICE,
-}
+        "device": DEVICE,
+    }
 train_freq = 1
 gradient_steps = -1
 
@@ -228,14 +241,28 @@ if __name__ == "__main__":
                 goal_selection_strategy=goal_selection_strategy,
             ),
         )
-    model = SAC(
-        policy,
-        env,
-        verbose=1,
-        tensorboard_log=f"runs/{run.id}",
-        **net_config,
-        **extra_args,
-    )
+    # switch case 
+    model = None 
+    if ALG == "SAC":
+        model = SAC(
+            policy,
+            env,
+            verbose=1,
+            tensorboard_log=f"runs/{run.id}",
+            **net_config,
+            **extra_args,
+        )
+    elif ALG == "PPO":
+        model = PPO(
+            policy,
+            env,
+            verbose=1,
+            tensorboard_log=f"runs/{run.id}",
+            **net_config,
+            **extra_args,
+        )
+    else:
+        raise ValueError(f"Underspecified algorithm: {ALG}")
     print("STARTING TRAINING")
     mean_reward, std_reward = evaluate_policy(
         model,
