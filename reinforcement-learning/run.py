@@ -1,6 +1,5 @@
 import argparse
 import yaml
-import os
 from multiprocessing import freeze_support
 
 import wandb
@@ -185,6 +184,7 @@ def init_wandb(group_name: str, exp_name: str, config: dict):
         config=config,
         sync_tensorboard=True,
         save_code=True,
+        settings=wandb.Settings(code_dir=".")
     )
     return run
 
@@ -202,6 +202,7 @@ def create_env(config: dict):
         raise ValueError(f"Invalid environment type: {env_type}")
     for k in ("int_time", "sim_time", "delay_time"):
         env_kwargs[k] = float(env_kwargs[k])
+    print(env_kwargs)
     env = make_vec_env(
         env_cls, n_envs=config["runtime"].get("num_cpu", 1), env_kwargs=env_kwargs
     )
