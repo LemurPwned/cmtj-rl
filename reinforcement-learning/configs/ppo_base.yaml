@@ -1,5 +1,5 @@
-config:
-  alg: PPO
+net:
+  type: PPO
   device: cpu
   seed: 2
   gamma: 0.98
@@ -10,10 +10,12 @@ config:
 
 env:
   int_time: 1e-12
-  sim_time: 8e-9,
-  fdiff_eps: 0.1,
-  shape_reward: False,
+  sim_time: 8e-9
+  fdiff_eps: 0.1
+  shape_reward: False
   max_steps: 100
+  type: single
+  delay_time: 1e-13
 
 evaluation:
   eval_freq: 500
@@ -21,3 +23,8 @@ evaluation:
   n_eval_episodes: 50
   eval_log_path: eval_logs
   eval_log_freq: 1000
+
+runtime:
+  num_cpu: 1
+  gradient_steps: -1
+  num_episodes: 1.2e6

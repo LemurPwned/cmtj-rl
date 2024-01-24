@@ -17,8 +17,8 @@ from wandb.integration.sb3 import WandbCallback
 
 # GROUP_NAME = "SAC-baseline"
 # NAME = "SAC-varfield-new-dervs-larger-angles-no-shape"
-ALG= 'SAC'
-ALG = 'PPO'
+ALG = "SAC"
+ALG = "PPO"
 GROUP_NAME = f"{ALG}-baseline-test-single"
 NAME = f"{ALG}-new-env-test"
 # env_type = "forced"
@@ -194,9 +194,8 @@ elif ALG == "PPO":
     net_config = {
         "gamma": 0.98,
         "learning_rate": 2e-3,
-                "seed": 2,
-                        "policy_kwargs": dict(net_arch=[64, 64]),
-
+        "seed": 2,
+        "policy_kwargs": dict(net_arch=[64, 64]),
         "device": DEVICE,
     }
 train_freq = 1
@@ -241,8 +240,8 @@ if __name__ == "__main__":
                 goal_selection_strategy=goal_selection_strategy,
             ),
         )
-    # switch case 
-    model = None 
+    # switch case
+    model = None
     if ALG == "SAC":
         model = SAC(
             policy,
