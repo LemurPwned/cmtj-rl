@@ -3,9 +3,7 @@ import yaml
 from multiprocessing import freeze_support
 
 import wandb
-from envs.toy_env import ToyEnv
-from envs.single_oscillator import SingleOscillatorEnv
-from envs.forced_oscillator import ForcedOscillatorEnv
+from utils.configuration import *
 from stable_baselines3 import DQN, HerReplayBuffer, PPO, SAC, TD3
 from stable_baselines3.common.callbacks import EvalCallback
 from stable_baselines3.common.env_util import make_vec_env
@@ -27,123 +25,6 @@ parser.add_argument(
     default=None,
     help="Path to config file (default: None)",
 )
-
-
-def configure_toy_env(env_config: dict):
-    init_config = {
-        "size": 500,
-        "include_derivative": True,
-        "phase_action": True,
-        "harmonics": 3,
-        "obs_noise_std": 0.08,
-        "max_steps": 100,
-    }
-    return (ToyEnv, init_config | env_config)
-
-
-def configure_single_env(env_config: dict):
-    MAX_F = 30e9
-    target_bounds = {
-        "min": 8e9,
-        "max": MAX_F,
-    }
-    control_bounds = {
-        "current_density": {
-            "min": 2e10,
-            "max": 15e10,
-        },
-        "field_magnitude": {
-            "min": 50e3,
-            "max": 850e3,
-        },
-        "theta": {
-            "min": 0,
-            "max": 85,
-        },
-        "phi": {
-            "min": 0,
-            "max": 90,
-        },
-    }
-    # observation bounds
-    der_bounds = {
-        f"der_{k}": {
-            "min": -MAX_F,
-            "max": MAX_F,
-        }
-        for k in control_bounds
-    }
-    observation_bounds = {
-        **control_bounds,
-        **der_bounds,
-        "df1": {
-            "min": 0,
-            "max": MAX_F,
-        },
-        "fmax": {
-            "min": 0,
-            "max": MAX_F,
-        },
-        "fdiff": {
-            "min": 0,
-            "max": MAX_F,
-        },
-    }
-    init_config = {
-        "max_frequency": MAX_F,
-        "fdiff_eps": 0.1,
-        "control_bounds": control_bounds,
-        "observation_bounds": observation_bounds,
-        "target_bounds": target_bounds,
-    }
-    return SingleOscillatorEnv, init_config | env_config
-
-
-def configure_forced_env(env_config: dict):
-    MAX_F = 60e9
-    target_bounds = {
-        "min": 3e9,
-        "max": 12e9,
-    }
-    # control bounds
-    control_bounds = {
-        "current_density": {
-            "min": 1e10,
-            "max": 6e10,
-        },
-        "field_magnitude": {
-            "min": 5e3,
-            "max": 850e3,
-        },
-        "theta": {
-            "min": 5,
-            "max": 90,
-        },
-        "phi": {
-            "min": 0,
-            "max": 45,
-        },
-    }
-
-    # observation bounds
-    observation_bounds = {
-        **control_bounds,
-        "fsync": {
-            "min": 0,
-            "max": MAX_F,
-        },
-        "approx_q": {
-            "min": 0,
-            "max": 100,
-        },
-    }
-    init_config = {
-        "max_frequency": MAX_F,
-        "control_bounds": control_bounds,
-        "observation_bounds": observation_bounds,
-        "target_bounds": target_bounds,
-    }
-    return ForcedOscillatorEnv, init_config | env_config
 
 
 def parse_config(config_path):
@@ -184,7 +65,7 @@ def init_wandb(group_name: str, exp_name: str, config: dict):
         config=config,
         sync_tensorboard=True,
         save_code=True,
-        settings=wandb.Settings(code_dir=".")
+        settings=wandb.Settings(code_dir="."),
     )
     return run
 
