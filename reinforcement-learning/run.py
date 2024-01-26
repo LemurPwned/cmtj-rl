@@ -25,6 +25,7 @@ parser.add_argument(
     default=None,
     help="Path to config file (default: None)",
 )
+parser.add_argument("-d", "--dry", action="store_true", help="Dry run")
 
 
 def parse_config(config_path):
@@ -79,10 +80,13 @@ def create_env(config: dict):
         env_cls, env_kwargs = configure_single_env(env_config)
     elif env_type == "forced":
         env_cls, env_kwargs = configure_forced_env(env_config)
+    elif env_type == "sensortoy":
+        env_cls, env_kwargs = configure_sensor_toy_env(env_config)
     else:
         raise ValueError(f"Invalid environment type: {env_type}")
     for k in ("int_time", "sim_time", "delay_time"):
-        env_kwargs[k] = float(env_kwargs[k])
+        if k in env_kwargs:
+            env_kwargs[k] = float(env_kwargs[k])
     print(env_kwargs)
     env = make_vec_env(
         env_cls, n_envs=config["runtime"].get("num_cpu", 1), env_kwargs=env_kwargs
@@ -94,6 +98,11 @@ def create_env(config: dict):
 
 def run_experiment(args):
     config = parse_config(args.config_path)
+    if args.dry:
+        import os
+
+        os.environ["WANDB_MODE"] = "offline"
+
     env = create_env(config)
     run = init_wandb(args.group_name, args.exp_name, config)
     model = create_model(config["net"], env=env, run_id=run.id)
