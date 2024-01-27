@@ -81,6 +81,7 @@ class SensorToyEnv(gym.Env):
             90,
             0.1,
         )
+        self.best_H_resolution = np.median(np.diff(self.Hspace)) // 2
         self.K_indx = None
         obs_vector_space = gym.spaces.Box(
             low=-1, high=1, shape=(len(self.observation_bounds),), dtype=np.float32
@@ -149,21 +150,14 @@ class SensorToyEnv(gym.Env):
         # compute rewards
         reward = 0
         dHmean = abs(Hmean - self.target_field)
-        if dHmean < self.target_bounds["dH"][1]:
-            reward -= 100
-        elif dR < self.min_resolution:
-            reward -= 100
-        else:
-            # max surplus is less than 100
-            resolution_surplus = dR - self.min_resolution
-            assert resolution_surplus >= 0
-            dHmin = abs(Hmin - (self.target_amplitude - self.target_field))
-            dHmax = abs(Hmax - (self.target_amplitude + self.target_field))
-            # the smaller the difference the better
-            reward += min(100 - dHmin, 10)
-            reward += min(100 - dHmax, 10)
-            reward += min(100 - dHmean, 10)
-            reward += resolution_surplus
+
+        # max surplus is less than 100
+        resolution_surplus = dR - self.min_resolution
+
+        reward -= 0.1 * max(
+            dHmean - self.best_H_resolution, 0
+        )  # punish for not aligning with target field
+        reward += resolution_surplus
 
         done = False
         self.counter += 1
