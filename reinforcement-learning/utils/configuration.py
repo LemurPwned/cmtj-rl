@@ -1,7 +1,16 @@
 from envs.toy_env import ToyEnv
 from envs.single_oscillator import SingleOscillatorEnv
 from envs.forced_oscillator import ForcedOscillatorEnv
-from envs.sensor_toy import SensorToyEnv
+from envs.sensor_toy import ToySensorEnv
+from envs.sensor_env import SensorEnv
+
+
+def configure_sensor_env(env_config: dict):
+    init_config = {
+        "min_resolution": 1,
+        "max_steps": 30,
+    }
+    return (SensorEnv, init_config | env_config)
 
 
 def configure_sensor_toy_env(env_config: dict):
@@ -9,7 +18,7 @@ def configure_sensor_toy_env(env_config: dict):
         "min_resolution": 1,
         "max_steps": 30,
     }
-    return (SensorToyEnv, init_config | env_config)
+    return (ToySensorEnv, init_config | env_config)
 
 
 def configure_toy_env(env_config: dict):

@@ -82,6 +82,8 @@ def create_env(config: dict):
         env_cls, env_kwargs = configure_forced_env(env_config)
     elif env_type == "sensortoy":
         env_cls, env_kwargs = configure_sensor_toy_env(env_config)
+    elif env_type == "sensor":
+        env_cls, env_kwargs = configure_sensor_env(env_config)
     else:
         raise ValueError(f"Invalid environment type: {env_type}")
     for k in ("int_time", "sim_time", "delay_time"):

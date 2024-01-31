@@ -42,7 +42,7 @@ def create_sensor(Ms1, Ku1):
     return j1
 
 
-class SensorToyEnv(gym.Env):
+class ToySensorEnv(gym.Env):
     def __init__(
         self,
         max_steps: int,
@@ -238,8 +238,9 @@ class SensorToyEnv(gym.Env):
         )
 
         self.K_indx = self.np_random.integers(0, len(self.transfer_curves))
+        obs = self.compute_observation()
         return {
-            "observation": self.compute_observation(),
+            "observation": obs,
             "achieved_goal": 0,
             "desired_goal": 0,
         }
