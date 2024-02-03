@@ -3,6 +3,17 @@ from envs.single_oscillator import SingleOscillatorEnv
 from envs.forced_oscillator import ForcedOscillatorEnv
 from envs.sensor_toy import ToySensorEnv
 from envs.sensor_env import SensorEnv
+from envs.cims_env import CIMSEnv
+
+
+def configure_cims_env(env_config: dict):
+    init_config = {
+        "max_steps": 20,
+        "int_time": 1e-12,
+        "sim_time": 20e-9,
+        "switching_margin": 15,
+    }
+    return (CIMSEnv, init_config | env_config)
 
 
 def configure_sensor_env(env_config: dict):

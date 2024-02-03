@@ -3,7 +3,7 @@ import numpy as np
 from typing import List
 from utils.env_utils import normalise_observation
 import os
-
+from collections import deque
 from typing import Dict
 from cmtj import *
 from cmtj.utils import FieldScan
@@ -51,6 +51,7 @@ class SensorEnv(gym.Env):
         int_time: float = 1e-12,
         sim_time: float = 20e-9,
         sample_time: float = 5e-9,
+        failure_count: int = 3,
     ) -> None:
         if sample_time > sim_time:
             raise ValueError("sample_time must be less than sim_time")
@@ -59,17 +60,20 @@ class SensorEnv(gym.Env):
         self.min_resolution = min_resolution
         self.int_time = int_time
         self.sim_time = sim_time
+        self.failure_count = failure_count
+        self.fail_queue = deque(maxlen=failure_count)
+
+        self.np_random = None
+        self.time = np.linspace(0, 50e-9, num=1000)
         Hmax = 130e3
+        dH = 5e3
+        self.Kmin = 50e3
+        self.Kmax = 320e3
+        self.device_bounds = {
+            "K": {"min": self.Kmin, "max": self.Kmax},
+        }
         self.target_bounds = {"H": (-Hmax, Hmax), "f": (0.1e9, 30e9), "dH": (10, 500)}
         self.observation_bounds = {
-            "Hmin": {
-                "min": -Hmax,
-                "max": Hmax,
-            },
-            "Hmax": {
-                "min": -Hmax,
-                "max": Hmax,
-            },
             "Hmean": {
                 "min": -Hmax,
                 "max": Hmax,
@@ -78,18 +82,18 @@ class SensorEnv(gym.Env):
                 "min": 0,
                 "max": 100,
             },
+            "ddR": {
+                "min": -100,
+                "max": 100,
+            },
+            "K": {
+                "min": self.Kmin,
+                "max": self.Kmax,
+            },
         }
         self.varscale = 250e3
         self.control_bounds = {"dK": {"min": -self.varscale, "max": self.varscale}}
 
-        self.np_random = None
-        self.time = np.linspace(0, 50e-9, num=1000)
-        dH = 5e3
-        self.Kmin = 50e3
-        self.Kmax = 320e3
-        self.device_bounds = {
-            "K": {"min": self.Kmin, "max": self.Kmax},
-        }
         self.Hspace, self.Hvecs = FieldScan.amplitude_scan(
             self.target_bounds["H"][0] - dH,
             self.target_bounds["H"][1] + dH,
@@ -120,7 +124,9 @@ class SensorEnv(gym.Env):
                 ),
             }
         )
-        self.action_space = gym.spaces.Box(low=-1, high=1, shape=(1,), dtype=np.float32)
+        self.action_space = gym.spaces.Box(
+            low=-1, high=1, shape=(len(self.control_bounds),), dtype=np.float32
+        )
 
         self.transfer_curves = self.generate_transfer_curves()
         self.Krange = np.asarray(list(self.transfer_curves.keys()))
@@ -156,7 +162,7 @@ class SensorEnv(gym.Env):
         pickle.dump(transfer_curves, open(".cache_transfer_curves.pkl", "wb"))
         return transfer_curves
 
-    def run_simulation(self):
+    def run_simulation(self, const_field: bool = False):
         self.device.clearLog()
         # set the driver
         self.device.setLayerMagnetisation("free", CVector(0, 0.1, 0.9))
@@ -166,10 +172,16 @@ class SensorEnv(gym.Env):
         self.device.setLayerExternalFieldDriver(
             "all",
             AxialDriver(
-                ScalarDriver.getSineDriver(
-                    self.target_field, self.target_amplitude, self.target_frequency, 0
+                (
+                    ScalarDriver.getSineDriver(
+                        self.target_field,
+                        self.target_amplitude,
+                        self.target_frequency,
+                        0,
+                    )
+                    if not const_field
+                    else ScalarDriver.getConstantDriver(self.target_field)
                 ),
-                # ScalarDriver.getConstantDriver(self.target_field),
                 ScalarDriver.getConstantDriver(1e-3),
                 ScalarDriver.getConstantDriver(1e-3),
             ),
@@ -182,30 +194,26 @@ class SensorEnv(gym.Env):
         # this already includes the variation
         self.Kanis = self.continuous2real(action)
         # these are now set for the simulation
-        _, normed_obs, _, _, Hmean, dR = self.compute_observation(return_params=True)
+        _, normed_obs, Hmean, dR = self.compute_observation(return_params=True)
         # compute rewards
         reward = 0
-        dHmean = abs(Hmean - self.target_field)
 
-        # max surplus is less than 100
+        # if there's a negative surplus, we're below the target resolution
         resolution_surplus = dR - self.min_resolution
-
-        # reward -= 0.1 * max(
-        #     dHmean - self.best_H_resolution, 0
-        # )  # punish for not aligning with target field
-        reward += resolution_surplus
+        reward += 0.1 * resolution_surplus
 
         done, truncated = False, False
         self.counter += 1
-        if self.counter >= self.max_steps and (dR >= self.min_resolution):
-            done = True
-        elif self.counter >= self.max_steps and (dR < self.min_resolution):
+        self.fail_queue.append((resolution_surplus < 0))
+        if sum(self.fail_queue) == self.failure_count:
             done = True
             truncated = True
+            reward -= 100
+        elif self.counter >= self.max_steps:
+            done = True
+            truncated = False
 
         info = {
-            # "is_success": lambda: dHmean < self.target_bounds["dH"][1]
-            # and dR < self.min_resolution,
             "TimeLimit.truncated": truncated,
             "is_success": done and not truncated,
             "step": self.counter,
@@ -228,7 +236,7 @@ class SensorEnv(gym.Env):
         # action is a float between -1 and 1
         # map that to an index corresponding to a range of K values
         # the range of values depends on the current K value
-        # the range is (K - 1e3, K + 1e3)
+        # the range is (K - 1e3, K + 1e3) given 1e3 varscale
         # don't allow the K value to go outside the range
         Kreal = np.clip((action * self.varscale) + self.K0, self.Kmin, self.Kmax)
         # K actual is the closest value we have in the transfer curve
@@ -267,11 +275,13 @@ class SensorEnv(gym.Env):
 
     def compute_observation(self, return_params: bool = False):
         log = self.run_simulation()
-        Hmin, Hmax, Hmean, dR = self.measure_resistance_values(log)
-        obs = np.array([Hmin, Hmax, Hmean, dR], dtype=np.float32)
+        _, _, Hmean, dR = self.measure_resistance_values(log)
+        ddR = dR - self.prev_dR if hasattr(self, "prev_dR") else 0
+        self.prev_dR = dR
+        obs = np.array([Hmean, dR, ddR, self.Kanis], dtype=np.float32)
         normed_obs = normalise_observation(obs, self.observation_bounds)
         if return_params:
-            return obs, normed_obs, Hmin, Hmax, Hmean, dR
+            return obs, normed_obs, Hmean, dR
 
         return obs, normed_obs
 

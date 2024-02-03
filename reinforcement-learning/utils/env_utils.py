@@ -46,8 +46,11 @@ def clip_params(param_bounds: dict, params: dict) -> dict:
     return params
 
 
-def mixed_derivatives():
-    ...
+def print_obs(obs, observation_bounds):
+    """Prints the observation in a human readable format."""
+    ubos = unnormalise_observation(obs["observation"], observation_bounds)
+    for i, key in enumerate(observation_bounds.keys()):
+        print(key, ubos[i])
 
 
 def normalise_observation(
