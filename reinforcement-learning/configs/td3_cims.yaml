@@ -1,0 +1,28 @@
+net:
+  type: TD3
+  device: cpu
+  seed: 2
+  gamma: 0.99
+  policy_kwargs:
+    net_arch: [32, 32]
+  learning_rate: 2e-4
+  policy: MultiInputPolicy
+  verbose: 1
+
+env:
+  int_time: 1e-12
+  sim_time: 20e-9
+  max_steps: 10
+  type: cims
+
+evaluation:
+  eval_freq: 500
+  log_interval: 100
+  n_eval_episodes: 30
+  eval_log_path: eval_logs
+  eval_log_freq: 1000
+
+runtime:
+  num_cpu: 1
+  gradient_steps: -1
+  num_episodes: 1.2e6
