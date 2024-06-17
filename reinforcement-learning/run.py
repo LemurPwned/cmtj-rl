@@ -11,7 +11,8 @@ from stable_baselines3.common.evaluation import evaluate_policy
 from stable_baselines3.common.vec_env import VecMonitor, VecNormalize
 from stable_baselines3.her.goal_selection_strategy import GoalSelectionStrategy
 from wandb.integration.sb3 import WandbCallback
-
+import numpy as np
+from tqdm import tqdm
 
 parser = argparse.ArgumentParser(
     description="Reinforcement learning for MTJ oscillators"
@@ -26,6 +27,9 @@ parser.add_argument(
     help="Path to config file (default: None)",
 )
 parser.add_argument("-d", "--dry", action="store_true", help="Dry run")
+parser.add_argument(
+    "-b", "--batch-run", type=int, default=1, help="Set off a batch of randomised runs"
+)
 
 
 def parse_config(config_path):
@@ -50,6 +54,9 @@ def create_model(net_config, env, run_id):
     for k in ("learning_rate", "gamma"):
         if k in net_config:
             net_config[k] = float(net_config[k])
+    seed = net_config.pop("seed", np.random.randint(2**32))
+    if seed == "None":
+        seed = np.random.randint(2**32)
     return net_cls(
         **net_config,
         **extra_args,
@@ -106,6 +113,28 @@ def run_experiment(args):
         import os
 
         os.environ["WANDB_MODE"] = "offline"
+
+    if args.batch_run > 1:
+        print("Running batch experiments...")
+        from multiprocess import Process
+
+        # generate seeds and run experiments
+        batch_run_size = args.batch_run
+        base_exp_name = args.exp_name
+        args.batch_run = 1
+        processes = []
+        for i in range(batch_run_size):
+            config["net"]["seed"] = np.random.randint(2**32)
+            args.exp_name = f"{base_exp_name}-{i}-{config['net']['seed']}"
+            # run the experiment in a separate process
+            print("*" * 30)
+            print(f"Running experiment with seed {config['net']['seed']}")
+            p = Process(target=run_experiment, args=(args,))
+            print("*" * 30)
+            p.start()
+        for p in tqdm(processes, desc="Running experiments..."):
+            p.join()
+        return
 
     env = create_env(config)
     run = init_wandb(args.group_name, args.exp_name, config)
