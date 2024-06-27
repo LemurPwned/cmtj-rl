@@ -154,8 +154,8 @@ def run_experiment(args):
 
     eval_callback = EvalCallback(
         model.get_env(),
-        best_model_save_path="./logs/",
-        log_path="./logs/",
+        best_model_save_path=f"./logs/{run.id}/",
+        log_path=f"./logs/{run.id}/",
         n_eval_episodes=eval_cfg["n_eval_episodes"],
         eval_freq=eval_cfg["eval_freq"],
         deterministic=True,
@@ -173,13 +173,50 @@ def run_experiment(args):
         log_interval=eval_cfg["log_interval"],
     )
     print("DONE TRAINING")
+    _is_success_buffer = []
+
+    def _log_success_callback(locals_, globals_) -> None:
+        """
+        Callback passed to the  ``evaluate_policy`` function
+        in order to log the success rate (when applicable),
+        for instance when using HER.
+
+        :param locals_:
+        :param globals_:
+        """
+        info = locals_["info"]
+
+        if locals_["done"]:
+            maybe_is_success = info.get("is_success")
+            if maybe_is_success is not None:
+                _is_success_buffer.append(maybe_is_success)
+
     mean_reward, std_reward = evaluate_policy(
         model,
-        model.get_env(),
+        env,
         deterministic=True,
         n_eval_episodes=eval_cfg["n_eval_episodes"],
+        callback=_log_success_callback,
+    )
+    print("-" * 30)
+    print("After Training")
+    print(f"Success Rate: {np.mean(_is_success_buffer)}")
+    print(f"mean_reward:{mean_reward:.2f} +/- {std_reward:.2f}")
+    model.save(f"{run.id}.model")
+
+    _is_success_buffer = []
+    loaded_model = model.load(f"{run.id}.model")
+    mean_reward, std_reward = evaluate_policy(
+        loaded_model,
+        env,
+        deterministic=True,
+        n_eval_episodes=eval_cfg["n_eval_episodes"],
+        callback=_log_success_callback,
     )
 
+    print("-" * 30)
+    print("After Training -- loaded")
+    print(f"Success Rate: {np.mean(_is_success_buffer)}")
     print(f"mean_reward:{mean_reward:.2f} +/- {std_reward:.2f}")
     run.finish()
 
