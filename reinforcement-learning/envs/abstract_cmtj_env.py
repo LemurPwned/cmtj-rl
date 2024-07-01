@@ -67,6 +67,7 @@ class AbstractEnv(gym.Env):
         self.current_controls = np.zeros_like(self.action_space.low)  # type: ignore
         self.past_obs = np.zeros_like(obs_vector_space.low)
         self.rng = np.random.default_rng(seed=seed)
+        self.previous_action = np.zeros_like(self.action_space.low)
 
     @abstractmethod
     def reset_device(self, device):
@@ -121,15 +122,23 @@ class AbstractEnv(gym.Env):
         self.past_obs = obs
         obs_vector = self._get_obs(obs, meta["achieved_goal"], self.target_sample)
         info = self.create_info(meta)
+        # enhance for reward
+        info = {
+            **info,
+            "action": action,
+            "previous_action": self.previous_action,
+        }
         reward = self.compute_reward(
             obs_vector["achieved_goal"], obs_vector["desired_goal"], info
         )
         done, truncated = self._get_system_state(reward=reward)
+        # enhance for full info
         info = {
             **info,
             "is_success": done and not truncated,
             "TimeLimit.truncated": truncated,
         }
+        self.previous_action = action
         return obs_vector, reward, done, info
 
     def simulate(self) -> None:
@@ -182,7 +191,12 @@ class AbstractEnv(gym.Env):
         # set initial derivatives to 0 for the first step
         init_ders = np.zeros_like(self.action_space.low)
         obs, meta = self.compute_observation(*init_ders)
-        info = {**info, **meta}
+        info = {
+            **info,
+            **meta,
+            "action": np.zeros_like(init_ders), # it's 0 
+            "previous_action": np.zeros_like(init_ders),
+        }
         self.past_obs = obs
         obs_vector = self._get_obs(obs, meta["achieved_goal"], self.target_sample)
         reward = self.compute_reward(

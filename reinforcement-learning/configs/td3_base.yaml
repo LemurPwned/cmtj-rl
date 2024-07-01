@@ -1,7 +1,7 @@
 net:
   type: TD3
   device: cpu
-  seed: 2
+  seed: 12312
   gamma: 0.99
   policy_kwargs:
     net_arch: [64, 64]

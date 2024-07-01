@@ -57,6 +57,8 @@ class SingleOscillatorEnv(AbstractEnv):
         self.shape_reward = shape_reward
         self.target_norm_fn = np.abs
 
+        self.sustain_counter = 0
+
         self.hidden_state = {
             "f1": 0,
         }
@@ -86,19 +88,23 @@ class SingleOscillatorEnv(AbstractEnv):
         dgoal = desired_goal / 1e9
         abs_dif = np.abs(agoal - dgoal)
         if isinstance(achieved_goal, float):
-            action_mag = np.asarray([info.get("action_magnitude", 0)])
+            # action_mag = np.asarray([info.get("action_magnitude", 0)])
+            action = np.asarray([info["action"]])
+            action_prev = np.asarray([info["previous_action"]])
             step = np.asarray([info.get("step", 0)])
             # we need to make sure that the shapes are the same
             # otherwise argwhere won't work correctly
             abs_dif = np.asarray([abs_dif])
             N = 1
         else:
-            action_mag = np.asarray([dat.get("action_magnitude", 0) for dat in info])
+            # action_mag = np.asarray([dat.get("action_magnitude", 0) for dat in info])
+            action = np.asarray([dat["action"] for dat in info])
+            action_prev = np.asarray([dat["previous_action"] for dat in info])
             step = np.asarray([dat.get("step", 0) for dat in info])
             N = len(achieved_goal)
-        action_mag_punish = np.power(action_mag, 2)
-
-        reward_vec = np.zeros(N, dtype=np.float32)
+        action_der = action - action_prev
+        action_der_mag_punishment = np.power(action_der, 2).sum(axis=1)
+        reward_vec = np.zeros(N, dtype=np.float32) - action_der_mag_punishment
         indx_synch = np.argwhere(abs_dif <= self.fdiff_eps).ravel()
         indx_timeout = np.argwhere(step >= self.max_steps).ravel()
         indx_low_freq = np.argwhere(agoal < self.fdiff_eps).ravel()
