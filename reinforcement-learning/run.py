@@ -93,6 +93,8 @@ def create_env(config: dict):
         env_cls, env_kwargs = configure_sensor_env(env_config)
     elif env_type == "cims":
         env_cls, env_kwargs = configure_cims_env(env_config)
+    elif env_type == "message":
+        env_cls, env_kwargs = configure_message_env(env_config)
     else:
         raise ValueError(f"Invalid environment type: {env_type}")
     for k in ("int_time", "sim_time", "delay_time"):
@@ -202,10 +204,10 @@ def run_experiment(args):
     print("After Training")
     print(f"Success Rate: {np.mean(_is_success_buffer)}")
     print(f"mean_reward:{mean_reward:.2f} +/- {std_reward:.2f}")
-    model.save(f"{run.id}.model")
+    model.save(f"models/{run.id}.model")
 
     _is_success_buffer = []
-    loaded_model = model.load(f"{run.id}.model")
+    loaded_model = model.load(f"models/{run.id}.model")
     mean_reward, std_reward = evaluate_policy(
         loaded_model,
         env,

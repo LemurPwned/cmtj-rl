@@ -4,6 +4,17 @@ from envs.forced_oscillator import ForcedOscillatorEnv
 from envs.sensor_toy import ToySensorEnv
 from envs.sensor_env import SensorEnv
 from envs.cims_env import CIMSEnv
+from envs.message_env import MessageEnv
+
+
+def configure_message_env(env_config: dict):
+    init_config = {
+        "eps": 0.1,
+        "max_steps": 30,
+        "int_time": 1e-12,
+        "sim_time": 15e-9,
+    }
+    return (MessageEnv, init_config | env_config)
 
 
 def configure_cims_env(env_config: dict):
