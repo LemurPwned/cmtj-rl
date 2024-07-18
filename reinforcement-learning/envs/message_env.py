@@ -5,14 +5,14 @@ from utils.env_utils import normalise_observation
 from typing import Dict
 from cmtj import *
 import numpy as np
-
+import wandb
 
 PARALLEL_CONDITION = CVector(1, 1e-4, 0)
 ANTIPARALLEL_CONDITION = CVector(-1, 1e-4, 0)
 
 
 def create_device(Ms1, Ku1):
-    damping = 0.1
+    damping = 0.03
 
     beta = np.sqrt(0.69)
     spinPolarisation = 1.0
@@ -20,7 +20,7 @@ def create_device(Ms1, Ku1):
     surf = 15e-9 * 15e-9 * np.pi
     demag = [CVector(0, 0, 0), CVector(0, 0, 0), CVector(0, 0, 1)]
 
-    Kdir = CVector(0, 0.0, 1.0)
+    Kdir = CVector(0, 0.1, 1.0)
     p = CVector(0, 1.0, 0)
     l1 = Layer.createSTTLayer(
         "free",
@@ -58,17 +58,15 @@ class MessageEnv(gym.Env):
         self.eps = eps
         self.counter = 0
         self.device = None
-        self.Rmin = 100
-        self.Rmax = 200
 
         self.device_bounds = {
-            "K": {"min": 150e3, "max": 200e3},
-            "Ms": {"min": 0.5, "max": 0.95},
+            "K": {"min": 450e3, "max": 950e3},
+            "Ms": {"min": 0.7, "max": 1.0},
         }
-        cmax = 8e12
+        cmax = 5e13
         self.control_bounds = {
-            "j": {"min": 0, "max": cmax},
-            "dt": {"min": 0, "max": self.sim_time},
+            "j": {"min": -cmax, "max": cmax},
+            "dt": {"min": 0, "max": min(10e-9, self.sim_time)},
         }
         # TODO check on the dt vs sim time
         self.action_space = gym.spaces.Box(
@@ -83,7 +81,7 @@ class MessageEnv(gym.Env):
         #     self.dt,
         # ]
         self.observation_bounds = {
-            "target": {"min": 0, "max": 1},
+            "target": {"min": -1, "max": 1},
             "relax_ratio": {"min": 0, "max": 1},
             "mz_mean": {"min": -1, "max": 1},
             "sequence_diff": {"min": 0, "max": 1},
@@ -122,6 +120,16 @@ class MessageEnv(gym.Env):
         ) + self.control_bounds["dt"]["min"]
         return jreal, dtreal
 
+    def real2continuous(self, action: np.ndarray) -> np.ndarray:
+        jreal, dtreal = action[0], action[1]
+        jaction = (jreal - self.control_bounds["j"]["min"]) / (
+            self.control_bounds["j"]["max"] - self.control_bounds["j"]["min"]
+        ) * 2 - 1
+        dtaction = (dtreal - self.control_bounds["dt"]["min"]) / (
+            self.control_bounds["dt"]["max"] - self.control_bounds["dt"]["min"]
+        ) * 2 - 1
+        return np.array([jaction, dtaction])
+
     def run_simulation(self, reset_init_condition=False):
         self.device.clearLog()
         if (
@@ -131,9 +139,7 @@ class MessageEnv(gym.Env):
         if self.dt:
             self.device.setLayerCurrentDriver(
                 "free",
-                ScalarDriver.getStepDriver(
-                    0, self.j, 1e-9, min(1e-9 + self.dt, self.sim_time)
-                ),
+                ScalarDriver.getStepDriver(0, self.j, 0, min(self.dt, self.sim_time)),
             )
         self.device.runSimulation(self.sim_time, self.int_time, self.int_time)
         return self.device.getLog()
@@ -144,42 +150,56 @@ class MessageEnv(gym.Env):
             return_params=True
         )
 
-        reward = 0
-        integral_ratio = 10
         # penalise for the intergral of the current density
         # j * dt
         j_n = (action[0] + 1) / 2  # 0 - 1
         dt_n = (action[1] + 1) / 2  # 0 - 1
-        reward -= integral_ratio * (j_n * dt_n)
+        action_mag_ratio = j_n * dt_n
 
         # penalise for missing the target
-        sequence_diff = np.abs(mean_mz - self.sequence[self.counter])
-        reward -= 10 * sequence_diff
+        sequence_diff = np.abs(mean_mz - self.sequence[self.counter]) / 2
+        extra_info = {
+            "current_target": self.sequence[self.counter],
+            "next_target": self.sequence[self.counter + 1],
+            "step_mean_mz": mean_mz,
+            "step_sequence_diff": sequence_diff,
+            "step_relaxation_time_ratio": relaxation_time_ratio,
+            "step_action_mag_ratio": action_mag_ratio,
+        }
+        wandb.log(extra_info)
 
-        reward -= 10 * (1 - relaxation_time_ratio)
+        reward = (
+            -20 * sequence_diff - 3 * action_mag_ratio - 3 * (1 - relaxation_time_ratio)
+        )
 
         if sequence_diff < self.eps:
             self.success_rate += 1
-        done, truncated = False, False
-        if self.counter > self.max_steps:
-            done = True
-            truncated = False
-
         obs = {
             "observation": normed_obs,
-            "achieved_goal": np.array([np.clip(mean_mz, 0, 1)]),
+            "achieved_goal": np.array([mean_mz]),
             "desired_goal": np.array([self.sequence[self.counter]]),
         }
         # increase AFTER sourcing the sequence target
         self.counter += 1
+        done, truncated = False, False
+        is_success = False
+        if self.counter > self.max_steps:
+            # success can be defined as the success rate being above 90%
+            is_success = (self.success_rate / self.counter) > 0.9
+            done = True
+            truncated = False
+            # throw in a bonus for success
+            if is_success:
+                reward += 30 * (self.success_rate / self.counter)
         return (
             obs,
             reward,
             done,
             {
                 "TimeLimit.truncated": truncated,
-                "is_success": (self.success_rate / self.counter) > 90,
+                "is_success": done and is_success,
                 "steps": self.counter,
+                **extra_info,
             },
         )
 
@@ -190,14 +210,17 @@ class MessageEnv(gym.Env):
         # take 1 k steps ~1ns to compute the mean magnetisation
         mean_mz = np.mean(mz[-1000:])
         # assume the relaxation time is the time it takes for the magnetisation to reach 90% of the final value
-        relaxation_time = np.argmax(mz > 0.9 * mean_mz) * self.int_time
+        if mean_mz > 0:
+            relaxation_time = np.argmax(mz > 0.9 * mean_mz) * self.int_time
+        else:
+            relaxation_time = np.argmax(mz < 0.9 * mean_mz) * self.int_time
         relaxation_time_ratio = relaxation_time / self.sim_time
         obs = np.array(
             [
                 self.sequence[self.counter + 1],  # next target
                 relaxation_time_ratio,
                 mean_mz,
-                ((mean_mz - self.sequence[self.counter]) + 2) / 4,  # current target
+                np.abs(mean_mz - self.sequence[self.counter]) / 2,  # current target
                 self.j,
                 self.dt,
             ]
@@ -218,7 +241,7 @@ class MessageEnv(gym.Env):
         self.success_rate = 0
 
         # add + 1 to the max steps to account for the next target obs in the last step
-        self.sequence = np.random.choice([0, 1], size=(self.max_steps + 1))
+        self.sequence = np.random.choice([-1, 1], size=(self.max_steps + 2))
 
         self.init_condition = (
             PARALLEL_CONDITION
@@ -237,5 +260,5 @@ class MessageEnv(gym.Env):
         return {
             "observation": self.compute_observation(),
             "achieved_goal": np.array([0]),
-            "desired_goal": np.array([0]),
+            "desired_goal": np.array([self.sequence[self.counter]]),
         }
