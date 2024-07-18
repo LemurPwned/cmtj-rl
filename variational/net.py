@@ -27,7 +27,8 @@ from utils import (
 import wandb
 
 
-class AddGaussianNoise(object):
+class AddGaussianNoise:
+
     def __init__(self, mean=0.0, std=1.0):
         self.std = std
         self.mean = mean
@@ -36,9 +37,7 @@ class AddGaussianNoise(object):
         return tensor + torch.randn(tensor.size()) * self.std + self.mean
 
     def __repr__(self):
-        return self.__class__.__name__ + "(mean={0}, std={1})".format(
-            self.mean, self.std
-        )
+        return self.__class__.__name__ + f"(mean={self.mean}, std={self.std})"
 
 
 class VariantMode(Enum):
@@ -86,6 +85,7 @@ PAIR_KEYS = (("Ms1", "Ms2"), ("Ku1", "Ku2"))
 
 
 class PhysicsDataset(Dataset):
+
     def __init__(
         self,
         data_dir,
@@ -101,7 +101,7 @@ class PhysicsDataset(Dataset):
         self.transform = transform
         self.spectral_path = Path(data_dir) / f"spectra{SUFFIX_NAME}"
         self.gt_path = Path(data_dir) / f"GT{SUFFIX_NAME}"
-        self.all_files = glob.glob(str(self.spectral_path / "*.npz".format(data_dir)))
+        self.all_files = glob.glob(str(self.spectral_path / f"*.npz"))
         self.KEYS = keys
         self.mode = mode
         self.noise = noise
@@ -122,7 +122,6 @@ class PhysicsDataset(Dataset):
             open(
                 self.gt_path
                 / os.path.basename(self.all_files[index]).replace(".npz", ".json"),
-                "r",
             )
         )["variable_params"]
         if self.mode == NetType.CNN or self.mode == NetType.VGG:
@@ -158,11 +157,12 @@ class PhysicsDataset(Dataset):
 
 
 class BaseModel(pl.LightningModule):
+
     def __init__(
         self,
         lr: float,
         loss_type: str = "mse",
-        in_keys: List[str] = GUESS_KEYS,
+        in_keys: list[str] = GUESS_KEYS,
         variant_mode: VariantMode = VariantMode.INVARIANT,
         head_mode: bool = True,
         lr_decrease: int = 35,
@@ -267,6 +267,7 @@ class BaseModel(pl.LightningModule):
 
 
 class PhysicsModel(BaseModel):
+
     def __init__(
         self,
         num_output_params: int,
@@ -302,6 +303,7 @@ class PhysicsModel(BaseModel):
 
 
 class ResnetFinetune(BaseModel):
+
     def __init__(
         self,
         n_output: int,
@@ -337,6 +339,7 @@ class ResnetFinetune(BaseModel):
 
 
 class VGGFinetune(BaseModel):
+
     def __init__(
         self,
         n_output: int,

@@ -1,11 +1,11 @@
+from typing import Any, Dict, List, Tuple
+
 import gym
 import numpy as np
-from typing import List, Tuple, Any
-from utils.env_utils import normalise_observation
-from typing import Dict
 from cmtj import *
 from cmtj.utils import FieldScan
-import numpy as np
+from utils.env_utils import normalise_observation
+
 import wandb
 
 PARALLEL_CONDITION = CVector(1, 1e-4, 0)
@@ -83,6 +83,7 @@ def create_n_layer_device(Ms_list: list[float], Ku_list: list[float]):
 
 
 class MessageEnv(gym.Env):
+
     def __init__(
         self,
         max_steps: int,
@@ -185,7 +186,7 @@ class MessageEnv(gym.Env):
         self.device.runSimulation(self.sim_time, self.int_time, self.int_time)
         return self.device.getLog()
 
-    def step(self, action: Any) -> Tuple[Any, float, bool, dict]:
+    def step(self, action: Any) -> tuple[Any, float, bool, dict]:
         self.j, self.dt = self.continuous2real(action)
         _, normed_obs, mean_mz, relaxation_time_ratio = self.compute_observation(
             return_params=True

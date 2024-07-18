@@ -1,7 +1,6 @@
+import gym
 import numpy as np
 from utils.processing import postprocess_fft
-import gym
-
 
 bounds = {"frequency": {"min": 1, "max": 5}, "phase": {"min": 0, "max": 2 * np.pi}}
 
@@ -14,6 +13,7 @@ class ActionSpace:
 
 
 class ToyEnv(gym.Env):
+
     def __init__(
         self,
         time: int = 15,
@@ -24,7 +24,7 @@ class ToyEnv(gym.Env):
         harmonics: int = 0,
         max_steps: int = 300,
     ) -> None:
-        super(ToyEnv, self).__init__()
+        super().__init__()
         self.obs_noise_std = obs_noise_std
         self.size = size
         self.time = np.linspace(0, time, self.size)

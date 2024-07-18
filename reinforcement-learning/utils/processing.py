@@ -1,8 +1,9 @@
+from typing import Literal, Tuple
+
+import numpy as np
+from cmtj.models.ensemble import symmetric_lorentz
 from scipy.fft import fft, fftfreq
 from scipy.optimize import curve_fit
-from cmtj.models.ensemble import symmetric_lorentz
-import numpy as np
-from typing import Tuple, Literal
 
 
 def postprocess_fft(signal: np.ndarray, dt: float = 1.0):
@@ -20,7 +21,7 @@ def postprocess_log(
     # compute frequency difference
     tm = np.asarray(log["time"])
 
-    tm_indx = np.argwhere((tm >= start_time)).ravel()
+    tm_indx = np.argwhere(tm >= start_time).ravel()
     R = np.asarray(log[fft_key])[tm_indx]
 
     amp, freqs = postprocess_fft(R, dt=int_time)
@@ -121,7 +122,7 @@ def approx_qfactor(freqs, amps, interp: Literal["quadratic", "linear"] = "linear
     return Q, idx
 
 
-def compute_qfactor(freqs, amps, fit=True) -> Tuple[float, np.ndarray, np.ndarray]:
+def compute_qfactor(freqs, amps, fit=True) -> tuple[float, np.ndarray, np.ndarray]:
     """
     Compute the Q-factor of the resonance peak.
     :param freqs: frequency array

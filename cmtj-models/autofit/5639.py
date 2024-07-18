@@ -1,9 +1,14 @@
 TtoAm = 795774.715459
 
-from tests.parameter_search.fitting import compute_VSD_curves, run_Bayes_optim, fit_curve_range_sim, fit_curve_range_exp
-from tests.parameter_search.utils import read_experiment_data
-import numpy as np
 import matplotlib.pyplot as plt
+import numpy as np
+from tests.parameter_search.fitting import (
+    compute_VSD_curves,
+    fit_curve_range_exp,
+    fit_curve_range_sim,
+    run_Bayes_optim,
+)
+from tests.parameter_search.utils import read_experiment_data
 
 
 def run_scan():
@@ -18,17 +23,14 @@ def run_scan():
 
     H_range = (50, 3.96e3)  # Oe
     H_steps = 50
-    H_vals = np.linspace(start=H_range[0],
-                         stop=H_range[1],
-                         num=H_steps,
-                         endpoint=True)
+    H_vals = np.linspace(start=H_range[0], stop=H_range[1], num=H_steps, endpoint=True)
 
     # convert to A/m
     H_vals = H_vals * 1000 / (4 * np.pi)
     frequencies = np.arange(1, 10) * 1e9
-    max_val = run_Bayes_optim(H_vals=H_vals,
-                              frequencies=frequencies,
-                              experiment_fh_curve=experiment_fH)
+    max_val = run_Bayes_optim(
+        H_vals=H_vals, frequencies=frequencies, experiment_fh_curve=experiment_fH
+    )
 
     # max_val = {'Ku': 10e3, 'Ms': 0.3 * TtoAm, 'Hoe': 5e3}
     # max_val = {
@@ -39,8 +41,7 @@ def run_scan():
     #         'Ms': 1.265
     #     }
     # }
-    opt_freq_sets = compute_VSD_curves(frequencies, H_vals,
-                                       **max_val['params'])
+    opt_freq_sets = compute_VSD_curves(frequencies, H_vals, **max_val["params"])
     # plot VSD lines
     fig, ax = plt.subplots(figsize=(12, 12))
     for f_plot, f in zip(opt_freq_sets, frequencies):
@@ -53,8 +54,8 @@ def run_scan():
     # plot Hf lines
     sim_Hf = fit_curve_range_sim(H_vals / TtoAm, opt_freq_sets)
     fig, ax = plt.subplots(figsize=(12, 10))
-    ax.plot(sim_Hf, np.arange(1, 10) * 1e9, '--.', label='fit')
-    ax.plot(experiment_fH, np.arange(1, 10) * 1e9, '--.', label='experiment')
+    ax.plot(sim_Hf, np.arange(1, 10) * 1e9, "--.", label="fit")
+    ax.plot(experiment_fH, np.arange(1, 10) * 1e9, "--.", label="experiment")
     ax.set_xlabel("H [T]")
     ax.set_ylabel("f [GHz]")
     ax.legend()

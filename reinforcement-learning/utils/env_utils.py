@@ -1,5 +1,4 @@
 import numpy as np
-from typing import Dict
 
 
 def create_bins(params: dict) -> dict:
@@ -54,7 +53,7 @@ def print_obs(obs, observation_bounds):
 
 
 def normalise_observation(
-    observation: np.ndarray, observation_bounds: Dict[str, Dict[str, float]]
+    observation: np.ndarray, observation_bounds: dict[str, dict[str, float]]
 ) -> np.ndarray:
     # assert isinstance(observation_bounds, OrderedDict)
     normalised_observation = np.zeros_like(observation)
@@ -66,7 +65,7 @@ def normalise_observation(
 
 
 def unnormalise_observation(
-    observation: np.ndarray, observation_bounds: Dict[str, Dict[str, float]]
+    observation: np.ndarray, observation_bounds: dict[str, dict[str, float]]
 ) -> np.ndarray:
     # assert isinstance(observation_bounds, OrderedDict)
     unnormalised_observation = np.zeros_like(observation)
@@ -79,7 +78,7 @@ def unnormalise_observation(
 
 def unnormalise_action(
     action: np.ndarray,
-    action_bounds: Dict[str, Dict[str, float]],
+    action_bounds: dict[str, dict[str, float]],
 ) -> np.ndarray:
     """
     Converts the bounded action to the unbounded action.

@@ -1,28 +1,28 @@
-from typing import Any, Dict, Tuple
+from typing import Any
 
 import numpy as np
 from cmtj import *
 from cmtj.utils import *
 from envs.abstract_cmtj_env import AbstractEnv
-from parameters.mtj_params import Ku1_range, Ms1_range, create_junction
+from parameters.mtj_params import Ku1_range, Ms1_range, create_junction, opt_params2
 from utils.env_utils import *
 from utils.processing import postprocess_log
-from parameters.mtj_params import opt_params2
 
 """
-See if 
-1. it learns to synchronise 
+See if
+1. it learns to synchronise
 2. it learns to synchronise at lowest possible energy
 """
 
 
 class SingleOscillatorEnv(AbstractEnv):
+
     def __init__(
         self,
         max_steps: int,
-        control_bounds: Dict[str, Dict[str, float]],
-        observation_bounds: Dict[str, Dict[str, float]],
-        target_bounds: Dict[str, float],
+        control_bounds: dict[str, dict[str, float]],
+        observation_bounds: dict[str, dict[str, float]],
+        target_bounds: dict[str, float],
         sim_time: float,
         int_time: float,
         delay_time: float,
@@ -63,7 +63,7 @@ class SingleOscillatorEnv(AbstractEnv):
             "f1": 0,
         }
 
-    def sample_device_params(self) -> Dict[str, float]:
+    def sample_device_params(self) -> dict[str, float]:
         return {
             "Ms1": self.rng.choice(Ms1_range),
             "Ku1": self.rng.choice(Ku1_range),
@@ -131,7 +131,7 @@ class SingleOscillatorEnv(AbstractEnv):
 
     def compute_observation(
         self, *action_derivatives
-    ) -> Tuple[np.ndarray, float, dict]:
+    ) -> tuple[np.ndarray, float, dict]:
         """Args are action derivatives"""
         log = self.device.getLog()
         # compute frequency difference
@@ -177,7 +177,7 @@ class SingleOscillatorEnv(AbstractEnv):
     def continuous_action(self, action):
         return super().continuous_action(action)
 
-    def create_device(self, device_params: Dict[str, Any]) -> Any:
+    def create_device(self, device_params: dict[str, Any]) -> Any:
         self.device = create_junction(**device_params)
         return self.device
 

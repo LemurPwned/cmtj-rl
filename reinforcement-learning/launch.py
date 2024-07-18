@@ -1,17 +1,17 @@
 import os
 from multiprocessing import freeze_support
 
-import wandb
-
-from envs.single_oscillator import SingleOscillatorEnv
 from envs.forced_oscillator import ForcedOscillatorEnv
-from stable_baselines3 import DQN, HerReplayBuffer, PPO, SAC, TD3
+from envs.single_oscillator import SingleOscillatorEnv
+from stable_baselines3 import DQN, PPO, SAC, TD3, HerReplayBuffer
 from stable_baselines3.common.callbacks import EvalCallback
 from stable_baselines3.common.env_util import make_vec_env
 from stable_baselines3.common.evaluation import evaluate_policy
 from stable_baselines3.common.vec_env import VecMonitor, VecNormalize
 from stable_baselines3.her.goal_selection_strategy import GoalSelectionStrategy
 from wandb.integration.sb3 import WandbCallback
+
+import wandb
 
 # os.environ["WANDB_MODE"] = "offline"
 
@@ -23,7 +23,6 @@ GROUP_NAME = f"{ALG}-baseline-test-single"
 NAME = f"{ALG}-new-env-test"
 # env_type = "forced"
 env_type = "single"
-
 
 ENABLE_HER = False
 goal_selection_strategy = GoalSelectionStrategy.FUTURE
@@ -146,7 +145,6 @@ elif env_type == "forced":
     env_kwargs["observation_bounds"] = observation_bounds
     env_kwargs["target_bounds"] = target_bounds
     env_kwargs["delay_time"] = 0.1 * env_kwargs["sim_time"]
-
 
 elif env_type == "coupled":
     PROJECT = "RL-mtj-coupled"

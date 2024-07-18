@@ -1,17 +1,17 @@
 import os
 import random
 import uuid
+from collections import defaultdict
 from functools import partial
 from itertools import product
 from pathlib import Path
 from typing import List
 
 import numpy as np
-from cmtj import CVector, Junction, Layer, ScalarDriver, AxialDriver
+from cmtj import AxialDriver, CVector, Junction, Layer, ScalarDriver
 from cmtj.utils import FieldScan
 from cmtj.utils.procedures import PIMM_procedure, ResistanceParameters
 from scipy.interpolate import LinearNDInterpolator
-from collections import defaultdict
 
 MODE = "INVARIANT"
 
@@ -90,7 +90,7 @@ def simulate_loop(
 
 
 def simulate_pimm(
-    Hvecs: List[CVector],
+    Hvecs: list[CVector],
     Ms1: float,
     Ku1: float,
     th1: float,
@@ -277,8 +277,8 @@ def invariant_param_generation():
 
 
 if __name__ == "__main__":
-    from multiprocessing import Pool
     import shutil
+    from multiprocessing import Pool
 
     np.random.seed(42)
 

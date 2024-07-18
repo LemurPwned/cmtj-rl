@@ -3,12 +3,12 @@ from typing import Any, Dict, Tuple
 import numpy as np
 from cmtj import *
 from cmtj.utils import *
-from parameters.mtj_params import Ms1_range, Ku1_range, create_junction, opt_params2
+from parameters.mtj_params import Ku1_range, Ms1_range, create_junction, opt_params2
 from utils.env_utils import *
-from utils.processing import postprocess_log, approx_qfactor
+from utils.processing import approx_qfactor, postprocess_log
 
 """
-See if 
+See if
 1. it learns to obtain the highest Q-factor at the locking frequency
 2. it learns to obtain the highest Q-factor at the locking frequency while keeping the energy as low as possible
 """
@@ -17,12 +17,13 @@ from envs.abstract_cmtj_env import AbstractEnv
 
 
 class ForcedOscillatorEnv(AbstractEnv):
+
     def __init__(
         self,
         max_steps: int,
-        control_bounds: Dict[str, Dict[str, float]],
-        observation_bounds: Dict[str, Dict[str, float]],
-        target_bounds: Dict[str, float],
+        control_bounds: dict[str, dict[str, float]],
+        observation_bounds: dict[str, dict[str, float]],
+        target_bounds: dict[str, float],
         sim_time: float,
         int_time: float,
         delay_time: float,
@@ -59,7 +60,7 @@ class ForcedOscillatorEnv(AbstractEnv):
             truncated = True
         return done, truncated
 
-    def sample_device_params(self) -> Dict[str, float]:
+    def sample_device_params(self) -> dict[str, float]:
         return {
             "Ms1": self.rng.choice(Ms1_range),
             "Ku1": self.rng.choice(Ku1_range),
@@ -105,7 +106,7 @@ class ForcedOscillatorEnv(AbstractEnv):
             return reward_vec[0]
         return reward_vec
 
-    def compute_observation(self, *args) -> Tuple[np.ndarray, float, dict]:
+    def compute_observation(self, *args) -> tuple[np.ndarray, float, dict]:
         """Args are action derivatives"""
         log = self.device.getLog()
         amp, resonance_f, freqs = postprocess_log(
@@ -136,7 +137,7 @@ class ForcedOscillatorEnv(AbstractEnv):
     def continuous_action(self, action):
         return super().continuous_action(action)
 
-    def create_device(self, device_params: Dict[str, Any]) -> Any:
+    def create_device(self, device_params: dict[str, Any]) -> Any:
         self.device = create_junction(**device_params)
         return self.device
 

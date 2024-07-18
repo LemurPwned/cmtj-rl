@@ -4,18 +4,18 @@ from multiprocessing import Pool
 
 import matplotlib.pyplot as plt
 import numpy as np
-from cmtj import (AxialDriver, CVector, Junction, Layer, NullDriver,
-                  ScalarDriver)
-from tests.parameter_search.utils import compute_magnetoresistance
-from scipy.signal import butter, lfilter
+from cmtj import AxialDriver, CVector, Junction, Layer, NullDriver, ScalarDriver
 from scipy.fft import fft
+from scipy.signal import butter, lfilter
+from tests.parameter_search.utils import compute_magnetoresistance
+
 TtoAm = 795774.715459
 
 
 def butter_lowpass(cutoff, fs, order=5):
     nyq = 0.5 * fs
     normal_cutoff = cutoff / nyq
-    b, a = butter(order, normal_cutoff, btype='low', analog=False)
+    b, a = butter(order, normal_cutoff, btype="low", analog=False)
     return b, a
 
 
@@ -57,13 +57,9 @@ def compute_classic_mr(simulation_log, Rp=100, Rap=200):
 
 def compute_VSD(simulation_log, frequency, power, offset=0):
 
-    Rx_free, _ = compute_magnetoresistance(simulation_log,
-                                           tag='free',
-                                           Rx0=100,
-                                           Ry0=0,
-                                           AMR=10,
-                                           SMR=0,
-                                           AHE=0)
+    Rx_free, _ = compute_magnetoresistance(
+        simulation_log, tag="free", Rx0=100, Ry0=0, AMR=10, SMR=0, AHE=0
+    )
     # Rx_bottom, _ = compute_magnetoresistance(simulation_log,
     #                                          tag='bottom',
     #                                          Rx0=100,
@@ -75,13 +71,14 @@ def compute_VSD(simulation_log, frequency, power, offset=0):
     # Rx = compute_classic_mr(simulation_log)
     # print(Rx)
 
-    stime = np.asarray(simulation_log['time'])
+    stime = np.asarray(simulation_log["time"])
     indx = np.argwhere(stime >= 8e-9).ravel()
     # Rx = np.asarray(simulation_log['R_free_bottom'])[indx]
     Rx = Rx_free[indx]
     avg_res = np.mean(Rx)
-    current = np.sqrt(
-        10e-6 / avg_res) * np.sin(2 * np.pi * frequency * stime[indx] + offset)
+    current = np.sqrt(10e-6 / avg_res) * np.sin(
+        2 * np.pi * frequency * stime[indx] + offset
+    )
     voltage = current * Rx
     # voltage = butter_lowpass_filter(voltage,
     #                                  cutoff=10e6,
@@ -90,28 +87,30 @@ def compute_VSD(simulation_log, frequency, power, offset=0):
     return np.mean(voltage)
 
 
-def bilayer_simulation(freq,
-                       H_vals,
-                       Ms=1.07 * TtoAm,
-                       Hoe=500,
-                       Ku_free=305e3,
-                       Ku_bottom=728e3,
-                       IEC=4e-5,
-                       damping=0.035):
+def bilayer_simulation(
+    freq,
+    H_vals,
+    Ms=1.07 * TtoAm,
+    Hoe=500,
+    Ku_free=305e3,
+    Ku_bottom=728e3,
+    IEC=4e-5,
+    damping=0.035,
+):
     demagTensor = [
-        CVector(0.00022708623583019705, 0., 0.),
-        CVector(0., 0.0011629799534817735, 0.),
-        CVector(0., 0., 0.99861)
+        CVector(0.00022708623583019705, 0.0, 0.0),
+        CVector(0.0, 0.0011629799534817735, 0.0),
+        CVector(0.0, 0.0, 0.99861),
     ]
     dipoleTensor = [
-        CVector(0., 0., 0.),
-        CVector(0., 0., 0.),
-        CVector(0., 0., 0.)
+        CVector(0.0, 0.0, 0.0),
+        CVector(0.0, 0.0, 0.0),
+        CVector(0.0, 0.0, 0.0),
     ]
 
     l1 = Layer(
         id="free",
-        mag=CVector(0., 0., 1.),
+        mag=CVector(0.0, 0.0, 1.0),
         anis=CVector(0, -0.0871557, 0.996195),
         Ms=Ms,
         thickness=1e-9,
@@ -122,7 +121,7 @@ def bilayer_simulation(freq,
     )
     l2 = Layer(
         id="bottom",
-        mag=CVector(0., 0., 1.),
+        mag=CVector(0.0, 0.0, 1.0),
         anis=CVector(0.34071865, -0.08715574, 0.936116),
         Ms=Ms,
         thickness=1e-9,
@@ -134,10 +133,10 @@ def bilayer_simulation(freq,
 
     junction = Junction([l1, l2], "", Rp=100, Rap=200)
 
-    junction.setLayerAnisotropyDriver("free",
-                                      ScalarDriver.getConstantDriver(Ku_free))
+    junction.setLayerAnisotropyDriver("free", ScalarDriver.getConstantDriver(Ku_free))
     junction.setLayerAnisotropyDriver(
-        "bottom", ScalarDriver.getConstantDriver(Ku_bottom))
+        "bottom", ScalarDriver.getConstantDriver(Ku_bottom)
+    )
     junction.setLayerIECDriver("all", ScalarDriver.getConstantDriver(IEC))
     vsd_sets = []
     # print(l1.Ms)
@@ -145,18 +144,24 @@ def bilayer_simulation(freq,
         junction.clearLog()
         junction.setLayerOerstedFieldDriver(
             "all",
-            AxialDriver([
-                NullDriver(),
-                ScalarDriver.getSineDriver(0, Hoe, freq, 0),
-                NullDriver()
-            ]))
+            AxialDriver(
+                [
+                    NullDriver(),
+                    ScalarDriver.getSineDriver(0, Hoe, freq, 0),
+                    NullDriver(),
+                ]
+            ),
+        )
         junction.setLayerExternalFieldDriver(
             "all",
-            AxialDriver([
-                ScalarDriver.getConstantDriver(H * np.sqrt(2) / 2),
-                ScalarDriver.getConstantDriver(H * np.sqrt(2) / 2),
-                NullDriver()
-            ]))
+            AxialDriver(
+                [
+                    ScalarDriver.getConstantDriver(H * np.sqrt(2) / 2),
+                    ScalarDriver.getConstantDriver(H * np.sqrt(2) / 2),
+                    NullDriver(),
+                ]
+            ),
+        )
         junction.runSimulation(12e-9, 1e-12, 1e-12, persist=False)
         log = junction.getLog()
         vsd = compute_VSD(log, frequency=freq, power=1)
@@ -164,20 +169,30 @@ def bilayer_simulation(freq,
     return freq, vsd_sets
 
 
-def compute_VSD_curves(frequencies,
-                       H_vals,
-                       Ms=1.,
-                       Hoe=0.0005 * TtoAm,
-                       Ku_free=305e3,
-                       Ku_bottom=728e3,
-                       IEC=4e-5,
-                       damping=0.01):
+def compute_VSD_curves(
+    frequencies,
+    H_vals,
+    Ms=1.0,
+    Hoe=0.0005 * TtoAm,
+    Ku_free=305e3,
+    Ku_bottom=728e3,
+    IEC=4e-5,
+    damping=0.01,
+):
     with Pool(4) as pool:
         results = pool.starmap(
             bilayer_simulation,
-            zip(frequencies, repeat(H_vals), repeat(Ms), repeat(Hoe),
-                repeat(Ku_free), repeat(Ku_bottom), repeat(IEC),
-                repeat(damping)))
+            zip(
+                frequencies,
+                repeat(H_vals),
+                repeat(Ms),
+                repeat(Hoe),
+                repeat(Ku_free),
+                repeat(Ku_bottom),
+                repeat(IEC),
+                repeat(damping),
+            ),
+        )
         freqs, freq_sets = zip(*results)
         freqs, freq_sets = zip(*sorted(zip(freqs, freq_sets)))
     return freq_sets
@@ -185,33 +200,26 @@ def compute_VSD_curves(frequencies,
 
 def compute_PIMM_FFT(simulation_log):
     PIMM_ = np.asarray(simulation_log["free_mz"]) + np.asarray(
-        simulation_log["bottom_mz"])
+        simulation_log["bottom_mz"]
+    )
     PIMM = np.abs(fft(PIMM_))
-    return PIMM[:len(PIMM) // 30]
+    return PIMM[: len(PIMM) // 30]
 
 
-def compute_PIMM(H_vals,
-                 Ms=1.,
-                 Hoe=10000,
-                 Ku_free=305e3,
-                 Ku_bottom=728e3,
-                 IEC=4e-5,
-                 damping=0.01):
+def compute_PIMM(
+    H_vals, Ms=1.0, Hoe=10000, Ku_free=305e3, Ku_bottom=728e3, IEC=4e-5, damping=0.01
+):
 
-    demagTensor = [
-        CVector(0.0, 0., 0.),
-        CVector(0., 0.0, 0.),
-        CVector(0., 0., 1)
-    ]
+    demagTensor = [CVector(0.0, 0.0, 0.0), CVector(0.0, 0.0, 0.0), CVector(0.0, 0.0, 1)]
     dipoleTensor = [
-        CVector(0., 0., 0.),
-        CVector(0., 0., 0.),
-        CVector(0., 0., 0.)
+        CVector(0.0, 0.0, 0.0),
+        CVector(0.0, 0.0, 0.0),
+        CVector(0.0, 0.0, 0.0),
     ]
 
     l1 = Layer(
         id="free",
-        mag=CVector(1., 1., 0.),
+        mag=CVector(1.0, 1.0, 0.0),
         anis=CVector(0, -0.0871557, 0.996195),
         Ms=Ms,
         thickness=1e-9,
@@ -222,7 +230,7 @@ def compute_PIMM(H_vals,
     )
     l2 = Layer(
         id="bottom",
-        mag=CVector(1., 1., 0.),
+        mag=CVector(1.0, 1.0, 0.0),
         anis=CVector(0.34071865, -0.08715574, 0.936116),
         Ms=Ms,
         thickness=1e-9,
@@ -234,10 +242,10 @@ def compute_PIMM(H_vals,
 
     junction = Junction([l1, l2], "", Rp=100, Rap=200)
 
-    junction.setLayerAnisotropyDriver("free",
-                                      ScalarDriver.getConstantDriver(Ku_free))
+    junction.setLayerAnisotropyDriver("free", ScalarDriver.getConstantDriver(Ku_free))
     junction.setLayerAnisotropyDriver(
-        "bottom", ScalarDriver.getConstantDriver(Ku_bottom))
+        "bottom", ScalarDriver.getConstantDriver(Ku_bottom)
+    )
     junction.setLayerIECDriver("all", ScalarDriver.getConstantDriver(IEC))
 
     PIMM = []
@@ -245,16 +253,22 @@ def compute_PIMM(H_vals,
         junction.clearLog()
         junction.setLayerOerstedFieldDriver(
             "all",
-            AxialDriver([
-                NullDriver(),
-                NullDriver(),
-                ScalarDriver.getStepDriver(0, Hoe, 0e-9, 1e-12)
-            ]))
+            AxialDriver(
+                [
+                    NullDriver(),
+                    NullDriver(),
+                    ScalarDriver.getStepDriver(0, Hoe, 0e-9, 1e-12),
+                ]
+            ),
+        )
         junction.setLayerExternalFieldDriver(
             "all",
-            AxialDriver(ScalarDriver.getConstantDriver(H[0]),
-                        ScalarDriver.getConstantDriver(H[1]),
-                        ScalarDriver.getConstantDriver(H[2])))
+            AxialDriver(
+                ScalarDriver.getConstantDriver(H[0]),
+                ScalarDriver.getConstantDriver(H[1]),
+                ScalarDriver.getConstantDriver(H[2]),
+            ),
+        )
         junction.runSimulation(8e-9, 1e-12, 1e-12, persist=False)
         log = junction.getLog()
         freqs = compute_PIMM_FFT(log)
@@ -262,8 +276,7 @@ def compute_PIMM(H_vals,
     return np.asarray(PIMM)
 
 
-def get_stimulus2(Hmin, Hmax, ThetaMin, ThetaMax, PhiMin, PhiMax, STEPS, back,
-                  mode):
+def get_stimulus2(Hmin, Hmax, ThetaMin, ThetaMax, PhiMin, PhiMax, STEPS, back, mode):
 
     if mode == "H":
         theta = ThetaMin
@@ -275,8 +288,7 @@ def get_stimulus2(Hmin, Hmax, ThetaMin, ThetaMax, PhiMin, PhiMax, STEPS, back,
         Hx = np.around(np.linspace(Hmin, Hmax, steps) * x_versor, decimals=2)
         Hy = np.around(np.linspace(Hmin, Hmax, steps) * y_versor, decimals=2)
         Hz = np.around(np.linspace(Hmin, Hmax, steps) * z_versor, decimals=2)
-        Hmag = (Hx**2 + Hy**2 + Hz**2)**0.5 * np.sign(
-            np.cos(np.arctan2(Hx, Hy)))
+        Hmag = (Hx**2 + Hy**2 + Hz**2) ** 0.5 * np.sign(np.cos(np.arctan2(Hx, Hy)))
 
     elif mode == "phi":
         theta = ThetaMin
@@ -298,7 +310,7 @@ def get_stimulus2(Hmin, Hmax, ThetaMin, ThetaMax, PhiMin, PhiMax, STEPS, back,
         Hz = H * np.cos(np.deg2rad(theta))
         Hmag = theta
 
-    if (back != 0):
+    if back != 0:
         Hx = np.append(Hx, -Hx)
         Hy = np.append(Hy, -Hy)
         Hz = np.append(Hz, -Hz)
@@ -314,15 +326,17 @@ if __name__ == "__main__":
     hsteps = 100
     theta = 90
     phi = 45
-    H, _ = get_stimulus2(Hmin=Hmin,
-                         Hmax=Hmax,
-                         ThetaMin=theta,
-                         ThetaMax=theta,
-                         PhiMin=phi,
-                         PhiMax=phi,
-                         STEPS=hsteps,
-                         back=False,
-                         mode="H")
+    H, _ = get_stimulus2(
+        Hmin=Hmin,
+        Hmax=Hmax,
+        ThetaMin=theta,
+        ThetaMax=theta,
+        PhiMin=phi,
+        PhiMax=phi,
+        STEPS=hsteps,
+        back=False,
+        mode="H",
+    )
 
     print(f"Started processing")
     start = tm.time()
@@ -330,10 +344,9 @@ if __name__ == "__main__":
     end = tm.time()
     print(f"Processing time: {end-start:.2f}[s]")
     fig, ax = plt.subplots(figsize=(16, 12))
-    ax.imshow(PIMM.T,
-              origin='lower',
-              vmin=np.min(PIMM),
-              vmax=np.mean(PIMM) +  np.std(PIMM))
+    ax.imshow(
+        PIMM.T, origin="lower", vmin=np.min(PIMM), vmax=np.mean(PIMM) + np.std(PIMM)
+    )
     ax.set_xticks(np.arange(len(H_vals))[::4])
     ax.set_xticklabels(np.around(H_vals / TtoAm, 2)[::4])
     ax.set_xlabel("H")

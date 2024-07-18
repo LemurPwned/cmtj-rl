@@ -65,7 +65,7 @@ def simulate_sb(Hrange, Ms1, Ms2, Ks1, Ks2, Ku1, Ku2, K1phi, K2phi, J, Htheta, H
 
 
 def simulate_pimm_x(
-    Hrange: List[List],
+    Hrange: list[list],
     Ms1,
     Ku1,
     Ms2,
@@ -84,7 +84,7 @@ def simulate_pimm_x(
         CVector(0.0, 0.0, 1.0),
     ]
     """
-    Compute the current scan. 
+    Compute the current scan.
     The facing area is thickness x width
     """
 

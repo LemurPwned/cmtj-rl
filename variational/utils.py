@@ -107,7 +107,7 @@ def evaluate_model(model, pair_keys, in_keys, test_dataloader, key_heads):
 
 
 def prepare_scalers(
-    suffix, full_keys: Dict[str, List[float]], limited_keys: Dict[str, List[float]]
+    suffix, full_keys: dict[str, list[float]], limited_keys: dict[str, list[float]]
 ):
     input_scaler = StandardScaler()
     target_scaler_7 = StandardScaler()
@@ -120,7 +120,7 @@ def prepare_scalers(
         print("Found existing scalers, skipping scaler creation ...")
         return
     for fn in glob.glob(f"./data/GT{suffix}/*.json"):
-        data = json.load(open(fn, "r"))
+        data = json.load(open(fn))
 
         output_data_7.append([data["variable_params"][k] for k in full_keys])
         output_data_4.append([data["variable_params"][k] for k in limited_keys])

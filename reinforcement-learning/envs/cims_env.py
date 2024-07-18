@@ -1,11 +1,9 @@
+from typing import Any, Dict, List, Tuple
+
 import gym
 import numpy as np
-from typing import List, Tuple, Any
-from utils.env_utils import normalise_observation
-from typing import Dict
 from cmtj import *
-import numpy as np
-
+from utils.env_utils import normalise_observation
 
 PARALLEL_CONDITION = CVector(1, 1e-4, 0)
 ANTIPARALLEL_CONDITION = CVector(-1, 1e-4, 0)
@@ -44,6 +42,7 @@ def create_device(Ms1, Ku1):
 
 
 class CIMSEnv(gym.Env):
+
     def __init__(
         self,
         max_steps: int,
@@ -128,7 +127,7 @@ class CIMSEnv(gym.Env):
         self.device.runSimulation(self.sim_time, self.int_time, self.int_time)
         return self.device.getLog()
 
-    def step(self, action: Any) -> Tuple[Any, float, bool, dict]:
+    def step(self, action: Any) -> tuple[Any, float, bool, dict]:
         self.j, self.dt = self.continuous2real(action)
         _, normed_obs, Rmax, Rmin, Rend = self.compute_observation(return_params=True)
 

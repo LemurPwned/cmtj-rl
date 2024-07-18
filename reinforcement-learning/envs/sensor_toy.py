@@ -1,15 +1,13 @@
+import os
+import pickle
+from typing import Dict, List
+
 import gym
 import numpy as np
-from typing import List
-from utils.env_utils import normalise_observation
-import os
-
-from typing import Dict
 from cmtj import *
 from cmtj.utils import FieldScan
 from tqdm import tqdm
-import numpy as np
-import pickle
+from utils.env_utils import normalise_observation
 
 
 def create_sensor(Ms1, Ku1):
@@ -43,6 +41,7 @@ def create_sensor(Ms1, Ku1):
 
 
 class ToySensorEnv(gym.Env):
+
     def __init__(
         self,
         max_steps: int,

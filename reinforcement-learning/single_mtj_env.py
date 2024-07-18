@@ -1,7 +1,8 @@
 import warnings
 from collections import OrderedDict
+from collections.abc import Callable
 from copy import deepcopy
-from typing import Tuple, Union, Callable
+from typing import Tuple, Union
 
 import gym
 import numpy as np
@@ -10,12 +11,12 @@ from cmtj.utils import FieldScan
 from utils.processing import postprocess_log
 
 """
-Actions: 
+Actions:
 - 0: increase external field,
 - 1: decrease external field,
 - 2: increase current density
 - 3: decrease current density
-- 4: increase theta 
+- 4: increase theta
 - 5: decrease theta
 - 6: increase phi
 - 7: decrease phi
@@ -64,7 +65,6 @@ opt_params2 = {
     "Ms1": 1.0161865460682378,
     "Ms2": 1.0155782937597275,
 }
-
 
 N = 100
 Ms1_range = np.concatenate(
@@ -171,6 +171,7 @@ def create_junction(Ms1, Ms2, Ku1, Ku2):
 
 
 class SingleOscillatorEnv(gym.Env):
+
     def __init__(
         self,
         int_time: float = 1e-13,
@@ -337,9 +338,7 @@ class SingleOscillatorEnv(gym.Env):
         dphi = self.control_parameters["phi"] - prev_params["phi"]
         return dh, dj, dtheta, dphi
 
-    def step(
-        self, action: Union[np.ndarray, int]
-    ) -> Tuple[np.ndarray, float, bool, dict]:
+    def step(self, action: np.ndarray | int) -> tuple[np.ndarray, float, bool, dict]:
         self.counter += 1
         if not self.discrete_action_agent:
             # check if action is normalised
@@ -354,9 +353,9 @@ class SingleOscillatorEnv(gym.Env):
             "fdiff": self.hidden_state["fdiff"],
             "step": self.counter,
             "max_steps": self.max_steps,
-            "action_magnitude": (action**2).sum()
-            if not self.discrete_action_agent
-            else 0,
+            "action_magnitude": (
+                (action**2).sum() if not self.discrete_action_agent else 0
+            ),
         }
         obs = self.compute_observation(dj, dh, dtheta, dphi)
         obs_vector = self._get_obs(obs, self.hidden_state["f1"], self.target_frequency)
@@ -390,7 +389,7 @@ class SingleOscillatorEnv(gym.Env):
             ),
         )
 
-    def simulate(self) -> Tuple[np.ndarray, float, bool, bool]:
+    def simulate(self) -> tuple[np.ndarray, float, bool, bool]:
         # reset the stack to preserve Markov assumption
         reset_mtj(mtj=self.mtj)
         self.mtj.runSimulation(

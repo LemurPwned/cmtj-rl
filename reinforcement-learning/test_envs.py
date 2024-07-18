@@ -1,5 +1,5 @@
-from envs.single_oscillator import SingleOscillatorEnv
 from envs.forced_oscillator import ForcedOscillatorEnv
+from envs.single_oscillator import SingleOscillatorEnv
 
 
 def test_forced_osc_env():

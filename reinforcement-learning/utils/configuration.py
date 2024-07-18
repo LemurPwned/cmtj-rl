@@ -1,10 +1,10 @@
-from envs.toy_env import ToyEnv
-from envs.single_oscillator import SingleOscillatorEnv
-from envs.forced_oscillator import ForcedOscillatorEnv
-from envs.sensor_toy import ToySensorEnv
-from envs.sensor_env import SensorEnv
 from envs.cims_env import CIMSEnv
+from envs.forced_oscillator import ForcedOscillatorEnv
 from envs.message_env import MessageEnv
+from envs.sensor_env import SensorEnv
+from envs.sensor_toy import ToySensorEnv
+from envs.single_oscillator import SingleOscillatorEnv
+from envs.toy_env import ToyEnv
 
 
 def configure_message_env(env_config: dict):

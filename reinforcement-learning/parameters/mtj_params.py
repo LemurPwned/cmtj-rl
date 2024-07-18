@@ -1,7 +1,6 @@
 import numpy as np
 from cmtj import *
 
-
 opt_params = {
     "Ku1": 312791.10180564417,
     "Ku2": 6353651.15193675,

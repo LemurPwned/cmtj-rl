@@ -1,10 +1,10 @@
+from itertools import groupby
 from typing import List
 
 import numpy as np
 import pandas as pd
-from global_opt import OptimisationTarget
 from basic_simulations import simulate_pimm_x, simulate_sb
-from itertools import groupby
+from global_opt import OptimisationTarget
 
 
 def compute_Rxx(t, p, Rxx0, AMR, SMR):
@@ -56,6 +56,7 @@ def compute_sb_mse(target, Hranges, **kwargs):
 
 
 class SBTarget(OptimisationTarget):
+
     def __init__(self, Hranges) -> None:
         super().__init__()
         self.Hranges = Hranges
@@ -101,6 +102,7 @@ class SBTarget(OptimisationTarget):
 
 
 class PimmTarget(OptimisationTarget):
+
     def __init__(self, Hranges) -> None:
         super().__init__()
         self.Hranges = Hranges
@@ -144,7 +146,8 @@ class PimmTarget(OptimisationTarget):
 
 
 class RxxTarget(OptimisationTarget):
-    def __init__(self, theta: List[float], phi: List[float]) -> None:
+
+    def __init__(self, theta: list[float], phi: list[float]) -> None:
         super().__init__()
         self.theta = np.asarray(theta)
         self.phi = np.asarray(phi)
@@ -165,7 +168,8 @@ class RxxTarget(OptimisationTarget):
 
 
 class RxyTarget(OptimisationTarget):
-    def __init__(self, theta: List[float], phi: List[float]) -> None:
+
+    def __init__(self, theta: list[float], phi: list[float]) -> None:
         super().__init__()
         self.theta = np.asarray(theta)
         self.phi = np.asarray(phi)

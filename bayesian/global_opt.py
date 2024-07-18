@@ -7,16 +7,17 @@ from hebo.optimizers.hebo import HEBO
 
 
 class OptimisationTarget:
+
     def __init__(self) -> None:
         pass
 
-    def loss(self, x, y):
-        ...
+    def loss(self, x, y): ...
 
 
 class CombinedOptimisationTarget(OptimisationTarget):
+
     def __init__(
-        self, targets: List[OptimisationTarget], weights: List[float] = None
+        self, targets: list[OptimisationTarget], weights: list[float] = None
     ) -> None:
         self.targets = targets
         if weights is None:
@@ -39,7 +40,8 @@ class CombinedOptimisationTarget(OptimisationTarget):
 
 
 class HeboOptimisationWrapper:
-    def __init__(self, cfg: Dict[str, Any]) -> None:
+
+    def __init__(self, cfg: dict[str, Any]) -> None:
         self.cfg = cfg
         self.space = DesignSpace().parse(cfg)
 
@@ -72,7 +74,8 @@ class HeboOptimisationWrapper:
 
 
 class PSOOptimiserWrapper:
-    def __init__(self, cfg: Dict[str, Any]) -> None:
+
+    def __init__(self, cfg: dict[str, Any]) -> None:
         self.cfg = cfg
 
     def run(self, y: np.ndarray, target: OptimisationTarget):

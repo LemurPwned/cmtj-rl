@@ -1,23 +1,23 @@
 import os
 import uuid
+from collections import defaultdict
 from functools import partial
-from itertools import product, combinations
+from itertools import combinations, product
 from pathlib import Path
 from typing import List
 
 import numpy as np
 import ujson as json
-from cmtj import CVector, Junction, Layer, ScalarDriver, AxialDriver, NullDriver
+from cmtj import AxialDriver, CVector, Junction, Layer, NullDriver, ScalarDriver
 from cmtj.utils import FieldScan
 from cmtj.utils.procedures import PIMM_procedure, ResistanceParameters
 from scipy.interpolate import LinearNDInterpolator
-from collections import defaultdict
 
 MODE = "INVARIANT"
 
 
 def simulate_pimm(
-    Hvecs: List[CVector],
+    Hvecs: list[CVector],
     Ms1: float,
     Ku1: float,
     Ms2: float,

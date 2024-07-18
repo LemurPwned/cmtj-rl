@@ -1,18 +1,19 @@
 import argparse
-import yaml
 from multiprocessing import freeze_support
 
-import wandb
-from utils.configuration import *
-from stable_baselines3 import DQN, HerReplayBuffer, PPO, SAC, TD3
+import numpy as np
+import yaml
+from stable_baselines3 import DQN, PPO, SAC, TD3, HerReplayBuffer
 from stable_baselines3.common.callbacks import EvalCallback
 from stable_baselines3.common.env_util import make_vec_env
 from stable_baselines3.common.evaluation import evaluate_policy
 from stable_baselines3.common.vec_env import VecMonitor, VecNormalize
 from stable_baselines3.her.goal_selection_strategy import GoalSelectionStrategy
-from wandb.integration.sb3 import WandbCallback
-import numpy as np
 from tqdm import tqdm
+from utils.configuration import *
+from wandb.integration.sb3 import WandbCallback
+
+import wandb
 
 parser = argparse.ArgumentParser(
     description="Reinforcement learning for MTJ oscillators"
@@ -33,7 +34,7 @@ parser.add_argument(
 
 
 def parse_config(config_path):
-    with open(config_path, "r") as f:
+    with open(config_path) as f:
         config = yaml.safe_load(f)
     return config
 

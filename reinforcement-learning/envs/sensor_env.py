@@ -1,15 +1,14 @@
+import os
+import pickle
+from collections import deque
+from typing import Dict, List
+
 import gym
 import numpy as np
-from typing import List
-from utils.env_utils import normalise_observation
-import os
-from collections import deque
-from typing import Dict
 from cmtj import *
 from cmtj.utils import FieldScan
 from tqdm import tqdm
-import numpy as np
-import pickle
+from utils.env_utils import normalise_observation
 
 
 def create_sensor(Ms1, Ku1):
@@ -44,6 +43,7 @@ def create_sensor(Ms1, Ku1):
 
 
 class SensorEnv(gym.Env):
+
     def __init__(
         self,
         max_steps: int,
@@ -204,7 +204,7 @@ class SensorEnv(gym.Env):
 
         done, truncated = False, False
         self.counter += 1
-        self.fail_queue.append((resolution_surplus < 0))
+        self.fail_queue.append(resolution_surplus < 0)
         if sum(self.fail_queue) == self.failure_count:
             done = True
             truncated = True

@@ -1,6 +1,6 @@
 # Reinforcement learning with CMTJ
 
-## Baseline 
+## Baseline
 
 To run the training you can use the following command:
 
@@ -30,16 +30,15 @@ Available environments are:
 - `cims` -- current induced magnetisation switching
 - `sensor` -- VCMA sensor that balances range and sensitivity
 
-
 ## Loading and evaluation
 
 Here's an example of how to load a model and evaluate it:
 
 ```python
 from stable_baselines3.common.evaluation import evaluate_policy
-from run import create_env, parse_config 
+from run import create_env, parse_config
 from stable_baselines3 import SAC, TD3
-import numpy as np 
+import numpy as np
 
 config = parse_config("./configs/td3_base.yaml")
 env = create_env(config)
@@ -74,4 +73,4 @@ for i in range(5):
     print(mean_reward, std_reward, np.mean(_is_success_buffer))
     print("-" * 10)
     _is_success_buffer.clear()
-``` 
+```

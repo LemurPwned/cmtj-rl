@@ -1,4 +1,5 @@
 import warnings
+from copy import deepcopy
 from typing import Tuple, Union
 
 import gym
@@ -8,17 +9,14 @@ from cmtj.stack import SeriesStack
 from cmtj.utils import FieldScan
 from single_mtj_env import (
     ActionSpace,
-    Ku1_range,
-    Ms1_range,
     SingleOscillatorEnv,
     create_bins,
     create_junction,
     opt_params,
     opt_params2,
 )
-from utils.rewards import qfactor_reward
 from utils.processing import postprocess_log
-from copy import deepcopy
+from utils.rewards import qfactor_reward
 
 CURRENT_DISC = 100
 FIELD_DISC = 100
@@ -64,6 +62,7 @@ def reset_stack(stack):
 
 
 class CoupledOscillatorEnv(SingleOscillatorEnv):
+
     def __init__(
         self,
         int_time: float = 1e-13,
@@ -115,9 +114,7 @@ class CoupledOscillatorEnv(SingleOscillatorEnv):
         stack.setCoupledCurrentDriver(ScalarDriver.getConstantDriver(0))
         return stack
 
-    def step(
-        self, action: Union[np.ndarray, int]
-    ) -> Tuple[np.ndarray, float, bool, dict]:
+    def step(self, action: np.ndarray | int) -> tuple[np.ndarray, float, bool, dict]:
         return super().step(action)
 
     def set_field_current(self):
@@ -201,7 +198,7 @@ class CoupledOscillatorEnv(SingleOscillatorEnv):
         dj = self.control_parameters["current"] - prev_params["current"]
         return dh, dj
 
-    def simulate(self, dj, dh) -> Tuple[np.ndarray, float, bool, bool]:
+    def simulate(self, dj, dh) -> tuple[np.ndarray, float, bool, bool]:
         # reset the stack to preserve Markov assumption
         reset_stack(self.stack)
         self.stack.runSimulation(
@@ -372,7 +369,7 @@ class CoupledOscillatorEnv(SingleOscillatorEnv):
         obs, _, done, truncated = self.simulate(0, 0)
         if done or truncated:
             warnings.warn("Reset simulation failed: done or truncated")
-        info = {
+        _ = {
             "current": self.control_parameters["current"],
             "field": self.control_parameters["field"],
             "coupling": self.control_parameters["coupling"],

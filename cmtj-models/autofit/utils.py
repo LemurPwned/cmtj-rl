@@ -1,17 +1,13 @@
-import pandas as pd
-import numpy as np
 import re
 from itertools import repeat
 
+import numpy as np
+import pandas as pd
 
-def compute_magnetoresistance(simulation_log,
-                              tag,
-                              Rx0,
-                              Ry0,
-                              AMR,
-                              SMR,
-                              AHE,
-                              ratio=3 / 2):
+
+def compute_magnetoresistance(
+    simulation_log, tag, Rx0, Ry0, AMR, SMR, AHE, ratio=3 / 2
+):
     mx = np.asarray(simulation_log[f"{tag}_mx"])
     my = np.asarray(simulation_log[f"{tag}_my"])
     mz = np.asarray(simulation_log[f"{tag}_mz"])
@@ -21,21 +17,18 @@ def compute_magnetoresistance(simulation_log,
 
 
 def compute_VSD(simulation_log, frequency, power, offset=0):
-    Rx, _ = compute_magnetoresistance(simulation_log,
-                                      "free",
-                                      Rx0=100,
-                                      Ry0=0,
-                                      AMR=10,
-                                      SMR=0,
-                                      AHE=0)
+    Rx, _ = compute_magnetoresistance(
+        simulation_log, "free", Rx0=100, Ry0=0, AMR=10, SMR=0, AHE=0
+    )
     avg_res = np.mean(Rx[len(Rx) // 2])
     current = np.sqrt(power / avg_res) * np.sin(
-        2 * np.pi * frequency * np.asarray(simulation_log['time']) + offset)
+        2 * np.pi * frequency * np.asarray(simulation_log["time"]) + offset
+    )
     return np.mean(Rx * current)
 
 
 def read_experiment_data(filename: str):
-    with open(filename, "r") as f:
+    with open(filename) as f:
         lines = f.readlines()
 
     # 0 row is Field, V, alternating
@@ -47,8 +40,7 @@ def read_experiment_data(filename: str):
     data = [l.replace("\n", "").split("\t") for l in lines[3:] if l != "\n"]
     data = np.asarray(data, np.float32).T
     lines = [l for l in lines if l != "\n"]
-    rgx = re.compile(
-        r'(Vb_-?[0-9]+_mV)(.+)(f_[0-9]+\.[0-9]+_GHz)(.+)(A_-?[0-9]+_d)')
+    rgx = re.compile(r"(Vb_-?[0-9]+_mV)(.+)(f_[0-9]+\.[0-9]+_GHz)(.+)(A_-?[0-9]+_d)")
 
     df = None
     if len(info_data) % 2 != 0:
@@ -69,13 +61,15 @@ def read_experiment_data(filename: str):
         Hf_map.append(V.tolist())
         f_indx.append(float(f))
         H_series.append(H)
-        tdf = pd.DataFrame.from_dict({
-            "V": V,
-            "H": H,
-            "Vb": repeat(float(v), len(H)),
-            "f": repeat(float(f), len(H)),
-            "ang": repeat(float(ang), len(H))
-        })
+        tdf = pd.DataFrame.from_dict(
+            {
+                "V": V,
+                "H": H,
+                "Vb": repeat(float(v), len(H)),
+                "f": repeat(float(f), len(H)),
+                "ang": repeat(float(ang), len(H)),
+            }
+        )
         if df is None:
             df = tdf
         else:

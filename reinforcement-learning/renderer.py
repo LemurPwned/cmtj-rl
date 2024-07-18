@@ -1,15 +1,15 @@
-from utils.configuration import configure_single_env
+from collections import defaultdict
+from typing import Any, Dict
+
 import gym
 import matplotlib.pyplot as plt
-from typing import Dict, Any
-from collections import defaultdict
-from stable_baselines3 import SAC
 from envs.single_oscillator import SingleOscillatorEnv
-from stable_baselines3 import DQN, HerReplayBuffer, PPO, SAC, TD3
-from stable_baselines3.common.vec_env import VecMonitor, VecNormalize
+from stable_baselines3 import DQN, PPO, SAC, TD3, HerReplayBuffer
 from stable_baselines3.common.env_util import make_vec_env
-from utils.env_utils import unnormalise_action
+from stable_baselines3.common.vec_env import VecMonitor, VecNormalize
 from tqdm import tqdm
+from utils.configuration import configure_single_env
+from utils.env_utils import unnormalise_action
 
 """
 For now do offline rendering, but later we can do online rendering.
@@ -18,6 +18,7 @@ For now do offline rendering, but later we can do online rendering.
 
 
 class SingleOscillatorRenderer:
+
     def __init__(self, run_path: str = None):
         self.model = self.load_model(run_path)
         self.env, self.env_args = self.load_env("single")

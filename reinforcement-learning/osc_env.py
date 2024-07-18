@@ -1,17 +1,17 @@
-from cmtj import CVector, Junction, ScalarDriver, AxialDriver, Layer, Reference
-from single_mtj_env import SingleOscillatorEnv
+from typing import Tuple, Union
+
+import gym
+import numpy as np
+from cmtj import AxialDriver, CVector, Junction, Layer, Reference, ScalarDriver
 from cmtj.stack import SeriesStack
 from cmtj.utils import FieldScan
-from typing import Tuple, Union
 from scipy.fft import fft, fftfreq
-import numpy as np
-import gym
 
 """
-Actions: 
+Actions:
 - 0: do nothing (default -- not used)
-- 1: increase coupling strength, 
-- 2: decrase coupling strength, 
+- 1: increase coupling strength,
+- 2: decrase coupling strength,
 - 3: increase external field,
 - 4: decrease external field
 - 5: increase current density
@@ -59,7 +59,6 @@ opt_params2 = {
     "Ms1": 1.0161865460682378,
     "Ms2": 1.0155782937597275,
 }
-
 
 N = 100
 Ms1_range = np.concatenate(
@@ -157,6 +156,7 @@ def create_junction(Ms1, Ms2, Ku1, Ku2):
 
 
 class OscillatorEnv(gym.Env):
+
     def __init__(
         self,
         int_time: float = 1e-13,
@@ -247,9 +247,7 @@ class OscillatorEnv(gym.Env):
             params[k] = np.clip(v, self.params[k]["min"], self.params[k]["max"])
         return params
 
-    def step(
-        self, action: Union[np.ndarray, int]
-    ) -> Tuple[np.ndarray, float, bool, dict]:
+    def step(self, action: np.ndarray | int) -> tuple[np.ndarray, float, bool, dict]:
         self.counter += 1
         action_magnitude = 1
         if self.continuous_action:
@@ -320,7 +318,7 @@ class OscillatorEnv(gym.Env):
 
     def simulate(
         self, dj, dh, dc, action_magnitude
-    ) -> Tuple[np.ndarray, float, bool, bool]:
+    ) -> tuple[np.ndarray, float, bool, bool]:
         # reset the stack to preserve Markov assumption
         for junction_id in range(2):
             self.stack.setMagnetistation(junction_id, "free", CVector(0.1, 0.1, 0.9))

@@ -1,15 +1,16 @@
 import sys
+
 import numpy as np
 
-
 sys.path.append("../")
+import warnings
+
 from cmtj_opt import SBTarget
 from global_opt import (
-    HeboOptimisationWrapper,
     CombinedOptimisationTarget,
+    HeboOptimisationWrapper,
     PSOOptimiserWrapper,
 )
-import warnings
 
 warnings.filterwarnings("ignore")
 
@@ -173,7 +174,6 @@ cfg_sb = [
         "ub": Hphi_max,
     },
 ]
-
 
 if MODE == "HEBO":
     wrapper = HeboOptimisationWrapper(cfg=[*cfg_common, *cfg_sb])

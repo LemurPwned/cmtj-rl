@@ -4,16 +4,17 @@ from typing import Any, Dict, Tuple
 
 import gym
 import numpy as np
-from utils.env_utils import unnormalise_action, compute_action_derivatives
+from utils.env_utils import compute_action_derivatives, unnormalise_action
 
 
 class AbstractEnv(gym.Env):
+
     def __init__(
         self,
         max_steps: int,
-        control_bounds: Dict[str, Dict[str, float]],
-        observation_bounds: Dict[str, Dict[str, float]],
-        target_bounds: Dict[str, float],
+        control_bounds: dict[str, dict[str, float]],
+        observation_bounds: dict[str, dict[str, float]],
+        target_bounds: dict[str, float],
         sim_time: float,
         int_time: float,
         delay_time: float,
@@ -95,7 +96,7 @@ class AbstractEnv(gym.Env):
         raise NotImplementedError
 
     @abstractmethod
-    def compute_observation(self, *args, **kwargs) -> Tuple[np.ndarray, Dict[str, Any]]:
+    def compute_observation(self, *args, **kwargs) -> tuple[np.ndarray, dict[str, Any]]:
         raise NotImplementedError
 
     @abstractmethod
@@ -103,7 +104,7 @@ class AbstractEnv(gym.Env):
         raise NotImplementedError
 
     @abstractmethod
-    def create_device(self, device_params: Dict[str, Any]):
+    def create_device(self, device_params: dict[str, Any]):
         raise NotImplementedError
 
     @abstractmethod
@@ -194,7 +195,7 @@ class AbstractEnv(gym.Env):
         info = {
             **info,
             **meta,
-            "action": np.zeros_like(init_ders), # it's 0 
+            "action": np.zeros_like(init_ders),  # it's 0
             "previous_action": np.zeros_like(init_ders),
         }
         self.past_obs = obs

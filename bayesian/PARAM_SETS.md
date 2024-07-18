@@ -1,11 +1,13 @@
 # Parameter sets for the experiment
+
 We keep it constant for the PIMM simulation
+
 ```
 alpha = 5e-3
 N = 10
 ```
 
-1. In place anisotropy device 
+1. In place anisotropy device
 
 ```
 Hscan = np.linspace(0e3, 500e3, N)
@@ -32,7 +34,7 @@ int time 1e-13
 Field is in either x or y direction.
 USE GLOBAL SPECTRUM for max line
 
-2. Out of plane anisotropy device 
+2. Out of plane anisotropy device
 
 ```
 Hscan = np.linspace(10, 250e3, N)
@@ -55,9 +57,9 @@ Hoe = 5e4
 sim time 12e-9
 int time 1e-13
 
-Htheta = 90 
+Htheta = 90
 Hphi = 45
 ```
 
 Field in the plane, at 45 degrees.
-USE FREE LAYER SPECTRUM for max line 
+USE FREE LAYER SPECTRUM for max line
