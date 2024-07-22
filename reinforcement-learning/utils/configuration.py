@@ -1,6 +1,6 @@
 from envs.cims_env import CIMSEnv
 from envs.forced_oscillator import ForcedOscillatorEnv
-from envs.message_env import MessageEnv
+from envs.muiltibit import Multibit
 from envs.sensor_env import SensorEnv
 from envs.sensor_toy import ToySensorEnv
 from envs.single_oscillator import SingleOscillatorEnv
@@ -14,7 +14,7 @@ def configure_message_env(env_config: dict):
         "int_time": 1e-12,
         "sim_time": 15e-9,
     }
-    return (MessageEnv, init_config | env_config)
+    return (Multibit, init_config | env_config)
 
 
 def configure_cims_env(env_config: dict):

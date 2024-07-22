@@ -76,6 +76,26 @@ def unnormalise_observation(
     return unnormalised_observation
 
 
+def normalise_action(
+    action: np.ndarray, action_bounds: dict[str, dict[str, float]]
+) -> np.ndarray:
+    """
+    Converts the unbounded action to the bounded action.
+    Sets control parameters using the bounded action.
+    :param action: unbounded action
+    :param action_bounds: bounded action bounds OrderedDict with (min, max)
+    :return: bounded action derivatives
+    """
+    # use control params to normalise action
+    # assert isinstance(action_bounds, OrderedDict)
+    normalised_action = np.zeros_like(action)
+    for i, k in enumerate(action_bounds):
+        normalised_action[i] = min_max_normalise(
+            action[i], action_bounds[k]["min"], action_bounds[k]["max"]
+        )
+    return normalised_action
+
+
 def unnormalise_action(
     action: np.ndarray,
     action_bounds: dict[str, dict[str, float]],

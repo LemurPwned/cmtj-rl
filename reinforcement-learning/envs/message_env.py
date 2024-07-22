@@ -1,4 +1,4 @@
-from typing import Any, Dict, List, Tuple
+from typing import Any
 
 import gym
 import numpy as np
@@ -10,38 +10,6 @@ import wandb
 
 PARALLEL_CONDITION = CVector(1, 1e-4, 0)
 ANTIPARALLEL_CONDITION = CVector(-1, 1e-4, 0)
-
-
-def create_device(Ms1, Ku1):
-    damping = 0.03
-
-    beta = np.sqrt(0.69)
-    spinPolarisation = 1.0
-
-    surf = 15e-9 * 15e-9 * np.pi
-    demag = [CVector(0, 0, 0), CVector(0, 0, 0), CVector(0, 0, 1)]
-
-    Kdir = CVector(0, 0.1, 1.0)
-    p = CVector(0, 1.0, 0)
-    l1 = Layer.createSTTLayer(
-        "layer_0",
-        mag=CVector(0, 0.1, 0.9),
-        anis=Kdir,
-        Ms=Ms1,
-        thickness=1.0e-9,
-        cellSurface=surf,
-        demagTensor=demag,
-        damping=damping,
-        SlonczewskiSpacerLayerParameter=0.69,
-        spinPolarisation=spinPolarisation,
-        beta=beta,
-    )
-    l1.setReferenceLayer(p)
-    j1 = Junction([l1], 100, 200)
-    j1.setLayerAnisotropyDriver("layer_0", ScalarDriver.getConstantDriver(Ku1))
-    j1.runSimulation(50e-9, 1e-12, 1e-12)
-    j1.clearLog()
-    return j1
 
 
 def create_n_layer_device(Ms_list: list[float], Ku_list: list[float]):
@@ -72,7 +40,6 @@ def create_n_layer_device(Ms_list: list[float], Ku_list: list[float]):
         pvector = FieldScan.angle2vector(
             np.random.uniform(85, 90), np.random.uniform(86, 90)
         ) * np.random.choice([-1, 1])
-        # pvector = CVector(0, 1.0, 0)
         li.setReferenceLayer(pvector)
         li.setAnisotropyDriver(ScalarDriver.getConstantDriver(Ku_list[i]))
         jlist.append(li)
@@ -90,7 +57,8 @@ class MessageEnv(gym.Env):
         eps: float = 0.1,
         int_time: float = 1e-12,
         sim_time: float = 20e-9,
-        num_layers: int = 1,
+        num_layers: int = 2,
+        success_rate_threshold: float = 0.85,
     ):
         self.max_steps = max_steps
         self.int_time = int_time
@@ -99,15 +67,17 @@ class MessageEnv(gym.Env):
         self.eps = eps
         self.counter = 0
         self.device = None
+        self.success_rate_threshold = success_rate_threshold
         assert self.num_layers > 0, "Number of layers must be greater than 0"
         self.device_bounds = {
-            "K": {"min": 450e3, "max": 950e3},
-            "Ms": {"min": 0.7, "max": 1.0},
+            "K": {"min": 600e3, "max": 1200e3},
+            "Ms": {"min": 0.75, "max": 0.95},
         }
         cmax = 5e13
         self.control_bounds = {
             "j": {"min": -cmax, "max": cmax},
-            "dt": {"min": 0, "max": min(10e-9, self.sim_time)},
+            # "dt": {"min": 0, "max": min(10e-9, self.sim_time)}, # if step
+            "dt": {"min": 0, "max": 0.1e-9},  # if gaussian
         }
         # TODO check on the dt vs sim time
         self.action_space = gym.spaces.Box(
@@ -179,10 +149,16 @@ class MessageEnv(gym.Env):
             for i in range(self.num_layers):
                 self.device.setLayerMagnetisation(f"layer_{i}", self.init_condition)
         if self.dt:
+            # self.device.setLayerCurrentDriver(
+            #     "all",
+            #     ScalarDriver.getStepDriver(0, self.j, 0, min(self.dt, self.sim_time)),
+            # )
+
             self.device.setLayerCurrentDriver(
                 "all",
-                ScalarDriver.getStepDriver(0, self.j, 0, min(self.dt, self.sim_time)),
+                ScalarDriver.getGaussianImpulseDriver(0, self.j, 1e-9, self.dt),
             )
+
         self.device.runSimulation(self.sim_time, self.int_time, self.int_time)
         return self.device.getLog()
 
@@ -199,8 +175,8 @@ class MessageEnv(gym.Env):
         action_mag_ratio = j_n * dt_n
 
         # penalise for missing the target
-        sequence_diff = (
-            np.abs(sum(mean_mz) - self.sequence[self.counter]) / 2 * self.num_layers
+        sequence_diff = np.abs(sum(mean_mz) - self.sequence[self.counter]) / (
+            2 * self.num_layers
         )
         extra_info = {
             "current_target": self.sequence[self.counter],
@@ -210,7 +186,10 @@ class MessageEnv(gym.Env):
             "step_relaxation_time_ratio": sum(relaxation_time_ratio),
             "step_action_mag_ratio": action_mag_ratio,
         }
-        # wandb.log(extra_info)
+        try:
+            wandb.log(extra_info)
+        except Exception:
+            ...
 
         reward = (
             -20 * sequence_diff
@@ -230,8 +209,10 @@ class MessageEnv(gym.Env):
         done, truncated = False, False
         is_success = False
         if self.counter > self.max_steps:
-            # success can be defined as the success rate being above 90%
-            is_success = (self.success_rate / self.counter) > 0.9
+            # success can be defined as the success rate being above e.g. 90%
+            is_success = (
+                self.success_rate / self.counter
+            ) > self.success_rate_threshold
             done = True
             truncated = False
             # throw in a bonus for success
@@ -270,8 +251,7 @@ class MessageEnv(gym.Env):
                 sum(all_relaxation_times),
                 sum(all_mz_states),
                 np.abs(sum(all_mz_states) - self.sequence[self.counter])
-                / 2
-                * self.num_layers,  # current target
+                / (2 * self.num_layers),  # current target
                 self.j,
                 self.dt,
             ]
@@ -293,7 +273,7 @@ class MessageEnv(gym.Env):
 
         # add + 1 to the max steps to account for the next target obs in the last step
         self.sequence = np.random.choice(
-            [-self.num_layers, self.num_layers], size=(self.max_steps + 2)
+            np.arange(-self.num_layers, self.num_layers + 1), size=(self.max_steps + 2)
         )
 
         self.j, self.dt = 0, 0

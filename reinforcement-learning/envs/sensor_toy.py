@@ -1,6 +1,5 @@
 import os
 import pickle
-from typing import Dict, List
 
 import gym
 import numpy as np

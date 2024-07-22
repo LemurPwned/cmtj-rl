@@ -3,12 +3,11 @@ from multiprocessing import freeze_support
 
 import numpy as np
 import yaml
-from stable_baselines3 import DQN, PPO, SAC, TD3, HerReplayBuffer
+from stable_baselines3 import DQN, PPO, SAC, TD3
 from stable_baselines3.common.callbacks import EvalCallback
 from stable_baselines3.common.env_util import make_vec_env
 from stable_baselines3.common.evaluation import evaluate_policy
 from stable_baselines3.common.vec_env import VecMonitor, VecNormalize
-from stable_baselines3.her.goal_selection_strategy import GoalSelectionStrategy
 from tqdm import tqdm
 from utils.configuration import *
 from wandb.integration.sb3 import WandbCallback
