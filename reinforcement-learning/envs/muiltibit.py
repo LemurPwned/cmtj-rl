@@ -43,7 +43,7 @@ def create_n_layer_device(Ms_list: list[float], Ku_list: list[float]):
         li.setReferenceLayer(pvector)
         li.setAnisotropyDriver(ScalarDriver.getConstantDriver(Ku_list[i]))
         jlist.append(li)
-    j1 = Junction(jlist, 100, 200)
+    j1 = Junction(jlist)
     j1.runSimulation(50e-9, 1e-12, 1e-12)
     j1.clearLog()
     return j1
@@ -57,7 +57,7 @@ class Multibit(gym.Env):
         eps: float = 0.1,
         int_time: float = 1e-12,
         sim_time: float = 20e-9,
-        num_layers: int = 2,
+        num_layers: int = 3,
         success_rate_threshold: float = 0.9,
         pulse_mode: Literal["step", "gaussian"] = "step",
         debug: bool = False,
@@ -76,7 +76,7 @@ class Multibit(gym.Env):
             "K": {"min": 600e3, "max": 1200e3},
             "Ms": {"min": 0.75, "max": 0.95},
         }
-        cmax = 5e13
+        cmax = 8e13
 
         self.control_bounds = {}
         self.pulse_mode = pulse_mode
@@ -99,8 +99,8 @@ class Multibit(gym.Env):
             "relax_ratio": {"min": 0, "max": 1},
         }
         # the order makes a difference
-        for i in range(self.num_layers):
-            self.observation_bounds[f"mz_{i}"] = {"min": -1, "max": 1}
+        # for i in range(self.num_layers):
+        # self.observation_bounds[f"mz_{i}"] = {"min": -1, "max": 1}
         for i in range(self.num_layers):
             self.observation_bounds[f"error_mz_{i}"] = {"min": 0, "max": 1}
         for i in range(self.num_layers):
@@ -200,11 +200,18 @@ class Multibit(gym.Env):
         )
         mz_bit = np.heaviside(mz_vals, 0).astype(int)
         mz_bit_num = int("".join([str(i) for i in mz_bit]), 2)
+        target_bit = np.asarray(
+            [
+                int(i)
+                for i in bin(self.sequence[self.counter])[2:].zfill(self.num_layers)
+            ]
+        )
+
         mz_bit_resolution_error = (
-            np.abs(mz_bit - ((mz_vals + 1) / 2)).sum() / self.num_layers
+            np.abs(target_bit - ((mz_vals + 1) / 2)).sum() / self.num_layers
         )
         error = self.bit_decoder(mz_vals, self.sequence[self.counter])
-        sequence_diff = sum([int(i) for i in bin(error)[2:]]) / (2**self.num_layers - 1)
+        sequence_diff = sum([int(i) for i in bin(error)[2:]]) / self.num_layers
         # penalise for the intergral of the current density
         # j * dt
         action_mag_ratio = 0
@@ -256,8 +263,8 @@ class Multibit(gym.Env):
             done = True
             truncated = False
             # throw in a bonus for success
-            if is_success:
-                reward += 50 * (self.success_rate / self.counter)
+            # if is_success:
+            reward += 100 * (self.success_rate / self.counter)
         return (
             obs,
             reward,
@@ -291,13 +298,21 @@ class Multibit(gym.Env):
         error = self.bit_decoder(
             all_mz_states, self.sequence[self.counter]
         )  # current target
-        bitwise_error = [int(i) for i in bin(error)[2:].zfill(self.num_layers)]
+        _ = [int(i) for i in bin(error)[2:].zfill(self.num_layers)]
+        sequence_list = np.asarray(
+            [
+                int(i)
+                for i in bin(self.sequence[self.counter])[2:].zfill(self.num_layers)
+            ]
+        )
+        all_diffs = np.abs((all_mz_states + 1) / 2 - sequence_list)
         obs = np.array(
             [
                 self.sequence[self.counter + 1],  # next target
                 all_relaxation_times.sum() / self.num_layers,
-                *all_mz_states,
-                *bitwise_error,
+                # *all_mz_states,
+                *all_diffs,
+                # *bitwise_error,
                 *self.j,
             ]
         )
@@ -323,7 +338,7 @@ class Multibit(gym.Env):
 
         self.j, self.dt = np.zeros(self.num_layers), np.zeros(self.num_layers)
         self.Ms_list, self.K_list = [], []
-        for i in range(self.num_layers):
+        for _ in range(self.num_layers):
             self.Ms_list.append(
                 self.np_random.uniform(
                     self.device_bounds["Ms"]["min"], self.device_bounds["Ms"]["max"]
