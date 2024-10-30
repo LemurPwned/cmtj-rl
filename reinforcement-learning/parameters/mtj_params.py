@@ -86,3 +86,38 @@ def create_junction(Ms1, Ms2, Ku1, Ku2):
     j1.setLayerAnisotropyDriver("bottom", ScalarDriver.getConstantDriver(Ku2))
     reset_mtj(j1)
     return j1
+
+
+def create_junction_single(Ms1, Ku1, damping=1e-2):
+    surface = np.pi * 60e-9 * 60e-9
+    thickness = 1.8e-9
+    spinPolarisation = 0.54
+    SLP = spinPolarisation**2
+    BETA = damping
+    spinPolarisation = 1
+    demag = [CVector(0, 0, 0), CVector(0, 0, 0), CVector(0, 0, 1)]
+    layer = Layer.createSTTLayer(
+        "free",
+        CVector(0.0, 0.0, 1.0),
+        CVector(0.0, 0.0, 1.0),
+        Ms1,
+        thickness,
+        surface,
+        demag,
+        damping,
+        SLP,
+        BETA,
+        spinPolarisation,
+    )
+    layer.setReferenceLayer(CVector(1, 0.0, 0))
+    layer.setAnisotropyDriver(constantDriver(Ku1))
+
+    mtj = Junction(
+        [layer],
+        100,
+        200,
+    )
+
+    mtj.setLayerMagnetisation("free", CVector(0.1, 0.1, 0.9))
+    mtj.clearLog()
+    return mtj

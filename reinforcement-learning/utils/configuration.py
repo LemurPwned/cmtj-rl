@@ -4,7 +4,66 @@ from envs.muiltibit import Multibit
 from envs.sensor_env import SensorEnv
 from envs.sensor_toy import ToySensorEnv
 from envs.single_oscillator import SingleOscillatorEnv
+from envs.sto_env import STOEnv
 from envs.toy_env import ToyEnv
+
+
+def configure_sto_env(env_config: dict):
+    MAX_F = 40e9
+    target_bounds = {
+        "min": 1e9,
+        "max": MAX_F,
+    }
+    control_bounds = {
+        "current_density": {
+            "min": 1e8,
+            "max": 1e11,
+        },
+        "field_magnitude": {
+            "min": 0,
+            "max": 850e3,
+        },
+        "theta": {
+            "min": 0,
+            "max": 90,
+        },
+        "phi": {
+            "min": 0,
+            "max": 90,
+        },
+    }
+    # observation bounds
+    der_bounds = {
+        f"der_{k}": {
+            "min": -MAX_F,
+            "max": MAX_F,
+        }
+        for k in control_bounds
+    }
+    observation_bounds = {
+        **control_bounds,
+        **der_bounds,
+        "df1": {
+            "min": 0,
+            "max": MAX_F,
+        },
+        "fmax": {
+            "min": 0,
+            "max": MAX_F,
+        },
+        "fdiff": {
+            "min": 0,
+            "max": MAX_F,
+        },
+    }
+    init_config = {
+        "max_frequency": MAX_F,
+        "fdiff_eps": 0.1,
+        "control_bounds": control_bounds,
+        "observation_bounds": observation_bounds,
+        "target_bounds": target_bounds,
+    }
+    return (STOEnv, init_config | env_config)
 
 
 def configure_message_env(env_config: dict):

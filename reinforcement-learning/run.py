@@ -83,7 +83,9 @@ def create_env(config: dict):
     env_type = env_config.pop("type")
     if env_type == "toy":
         env_cls, env_kwargs = configure_toy_env(env_config)
-    if env_type == "single":
+    elif env_type == "sto":
+        env_cls, env_kwargs = configure_sto_env(env_config)
+    elif env_type == "single":
         env_cls, env_kwargs = configure_single_env(env_config)
     elif env_type == "forced":
         env_cls, env_kwargs = configure_forced_env(env_config)

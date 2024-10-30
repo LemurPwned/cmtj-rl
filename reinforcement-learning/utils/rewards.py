@@ -1,5 +1,5 @@
 import numpy as np
-from utils import compute_qfactor
+from utils.processing import compute_qfactor
 
 
 def qfactor_reward(freqs, amps, q_weight=1, qmax_log=15):
