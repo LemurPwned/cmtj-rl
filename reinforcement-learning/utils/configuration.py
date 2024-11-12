@@ -1,6 +1,7 @@
 from envs.cims_env import CIMSEnv
 from envs.forced_oscillator import ForcedOscillatorEnv
 from envs.muiltibit import Multibit
+from envs.qfactor_env import QfactorEnv
 from envs.sensor_env import SensorEnv
 from envs.sensor_toy import ToySensorEnv
 from envs.single_oscillator import SingleOscillatorEnv
@@ -8,28 +9,39 @@ from envs.sto_env import STOEnv
 from envs.toy_env import ToyEnv
 
 
+def configure_qfactor_env(env_config: dict):
+    init_config = {
+        "max_steps": 30,
+        "int_time": 1e-12,
+        "sim_time": 10e-9,
+        "start_time": 5e-9,
+    }
+
+    return (QfactorEnv, init_config | env_config)
+
+
 def configure_sto_env(env_config: dict):
-    MAX_F = 40e9
+    MAX_F = 30e9
     target_bounds = {
-        "min": 1e9,
-        "max": MAX_F,
+        "min": 8e9,
+        "max": MAX_F - 2e9,
     }
     control_bounds = {
         "current_density": {
-            "min": 1e8,
-            "max": 1e11,
+            "min": 1e10,
+            "max": 5e11,
         },
         "field_magnitude": {
-            "min": 0,
+            "min": 20e3,
             "max": 850e3,
         },
         "theta": {
-            "min": 0,
-            "max": 90,
+            "min": 1,
+            "max": 89,
         },
         "phi": {
-            "min": 0,
-            "max": 90,
+            "min": 1,
+            "max": 89,
         },
     }
     # observation bounds

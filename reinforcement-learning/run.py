@@ -30,6 +30,9 @@ parser.add_argument("-d", "--dry", action="store_true", help="Dry run")
 parser.add_argument(
     "-b", "--batch-run", type=int, default=1, help="Set off a batch of randomised runs"
 )
+parser.add_argument(
+    "-s", "--serial", action="store_true", help="Run a batch sequentially"
+)
 
 
 def parse_config(config_path):
@@ -83,6 +86,8 @@ def create_env(config: dict):
     env_type = env_config.pop("type")
     if env_type == "toy":
         env_cls, env_kwargs = configure_toy_env(env_config)
+    elif env_type == "qfactor":
+        env_cls, env_kwargs = configure_qfactor_env(env_config)
     elif env_type == "sto":
         env_cls, env_kwargs = configure_sto_env(env_config)
     elif env_type == "single":
@@ -120,24 +125,38 @@ def run_experiment(args):
 
     if args.batch_run > 1:
         print("Running batch experiments...")
-        from multiprocess import Process
+        if not args.serial:
+            print("Running experiments in parallel...")
+            from multiprocess import Process
 
-        # generate seeds and run experiments
-        batch_run_size = args.batch_run
-        base_exp_name = args.exp_name
-        args.batch_run = 1
-        processes = []
-        for i in range(batch_run_size):
-            config["net"]["seed"] = np.random.randint(2**32)
-            args.exp_name = f"{base_exp_name}-{i}-{config['net']['seed']}"
-            # run the experiment in a separate process
-            print("*" * 30)
-            print(f"Running experiment with seed {config['net']['seed']}")
-            p = Process(target=run_experiment, args=(args,))
-            print("*" * 30)
-            p.start()
-        for p in tqdm(processes, desc="Running experiments..."):
-            p.join()
+            # generate seeds and run experiments
+            batch_run_size = args.batch_run
+            base_exp_name = args.exp_name
+            args.batch_run = 1
+            processes = []
+            for i in range(batch_run_size):
+                config["net"]["seed"] = np.random.randint(2**32)
+                args.exp_name = f"{base_exp_name}-{i}-{config['net']['seed']}"
+                # run the experiment in a separate process
+                print("*" * 30)
+                print(f"Running experiment with seed {config['net']['seed']}")
+                p = Process(target=run_experiment, args=(args,))
+                print("*" * 30)
+                p.start()
+            for p in tqdm(processes, desc="Running experiments..."):
+                p.join()
+        else:
+            print("Running experiments serially...")
+            batch_run_size = args.batch_run
+            base_exp_name = args.exp_name
+            args.batch_run = 1
+            for i in range(batch_run_size):
+                config["net"]["seed"] = np.random.randint(2**32)
+                args.exp_name = f"{base_exp_name}-{i}-{config['net']['seed']}"
+                print("*" * 30)
+                print(f"Running experiment with seed {config['net']['seed']}")
+                run_experiment(args)
+                print("*" * 30)
         return
 
     env = create_env(config)

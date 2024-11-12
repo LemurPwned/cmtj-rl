@@ -30,6 +30,7 @@ class SingleOscillatorEnv(AbstractEnv):
         ratio: float = 0.2,
         shape_reward: bool = True,
         max_frequency: float = 40e9,
+        verbose_return: bool = False,
     ) -> None:
         super().__init__(
             max_steps=max_steps,
@@ -43,6 +44,7 @@ class SingleOscillatorEnv(AbstractEnv):
         self.ratio = ratio
         self.fdiff_eps = fdiff_eps
         self.max_frequency = max_frequency
+        self.verbose_return = verbose_return
 
         # reward parameters
         self.finish_reward = 100
@@ -135,7 +137,7 @@ class SingleOscillatorEnv(AbstractEnv):
         """Args are action derivatives"""
         log = self.device.getLog()
         # compute frequency difference
-        _, fmax1, _ = postprocess_log(
+        amp, fmax1, freqs = postprocess_log(
             log, self.start_time, self.int_time, self.max_frequency
         )
         fdiff = abs(fmax1 - self.target_sample)
@@ -163,11 +165,16 @@ class SingleOscillatorEnv(AbstractEnv):
             dtype=np.float32,
         ).squeeze()
         obs = normalise_observation(obs, self.observation_bounds)
-        return obs, {
+        meta = {
             "achieved_goal": fmax1,
+            "desired_goal": self.target_sample,
             "fdiff": fdiff,
             "f1": fmax1,
         }
+        if self.verbose_return:
+            meta["amp"] = amp
+            meta["freqs"] = freqs
+        return obs, meta
 
     def reset_device(self, device):
         device.setLayerMagnetisation("free", CVector(0.1, 0.1, 0.9))

@@ -1,5 +1,6 @@
 import numpy as np
 from cmtj import *
+from cmtj.utils import mu0
 
 opt_params = {
     "Ku1": 312791.10180564417,
@@ -27,6 +28,18 @@ Ku1_range = np.concatenate(
         np.linspace(opt_params["Ku1"] + 0.01e6, 0.45e6, N),
     )
 )
+
+Ku1_range_sto = np.linspace(0.3e6, 0.5e6, 2 * N)
+Ms1_range_sto = (0.9, 1.2)
+np.random.seed(42)
+
+
+def sample_viable_single_params():
+    # min Kus
+    Ms1 = np.random.choice(Ms1_range)
+    Ku_min = Ms1 / (2 * mu0) / 1e6
+    Ku1 = np.random.uniform(min(Ku_min + 0.1e6, 0.49e6), 0.5e6)
+    return Ms1, Ku1
 
 
 def reset_mtj(mtj):

@@ -1,4 +1,4 @@
-from typing import Literal, Tuple
+from typing import Literal
 
 import numpy as np
 from cmtj.models.ensemble import symmetric_lorentz
@@ -145,6 +145,36 @@ def compute_qfactor(freqs, amps, fit=True) -> tuple[float, np.ndarray, np.ndarra
     # compute Q-factor
     Q = np.abs(freqs[idx[0]] - freqs[idx[1]])
     return Q, None, None
+
+
+def compute_normalized_qfactor(freqs, amps):
+    """
+    Compute normalized Q-factor that doesn't inherently favor higher frequencies.
+
+    Args:
+        freqs: Array of frequencies
+        amps: Array of amplitude values
+
+    Returns:
+        normalized_q: Q-factor normalized by peak frequency
+    """
+    # Find peak and half maximum points
+    peak_idx = np.argmax(amps)
+    peak_amp = amps[peak_idx]
+    half_max = peak_amp / 2
+
+    # Find bandwidth at half maximum
+    left_idx = np.where(amps[:peak_idx] <= half_max)[0]
+    right_idx = np.where(amps[peak_idx:] <= half_max)[0] + peak_idx
+
+    if len(left_idx) == 0 or len(right_idx) == 0:
+        raise RuntimeError("Cannot find FWHM points")
+
+    bandwidth = freqs[right_idx[0]] - freqs[left_idx[-1]]
+    # Calculate normalized Q-factor (just using bandwidth)
+    normalized_q = peak_amp / bandwidth
+
+    return normalized_q
 
 
 def amplitude_dropoff(
