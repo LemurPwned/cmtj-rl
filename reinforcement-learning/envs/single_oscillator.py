@@ -174,6 +174,7 @@ class SingleOscillatorEnv(AbstractEnv):
         if self.verbose_return:
             meta["amp"] = amp
             meta["freqs"] = freqs
+            meta["params"] = self.device_params
         return obs, meta
 
     def reset_device(self, device):

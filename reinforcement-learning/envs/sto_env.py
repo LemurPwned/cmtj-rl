@@ -37,6 +37,7 @@ class STOEnv(AbstractEnv):
         ratio: float = 0.2,
         shape_reward: bool = True,
         max_frequency: float = 40e9,
+        verbose_return: bool = False,
     ) -> None:
         super().__init__(
             max_steps=max_steps,
@@ -60,10 +61,10 @@ class STOEnv(AbstractEnv):
         self.LOW_FREQUENCY_PUNISHMENT = -10 * self.punish_reward
         self.TIMEOUT_PUNISHMENT = -2 * self.finish_reward
         self.SYNCH_REWARD = self.finish_reward
-        self.qfactor_scale = 1e6
+        self.qfactor_scale = 0
         self.shape_reward = shape_reward
         self.target_norm_fn = np.abs
-
+        self.verbose_return = verbose_return
         self.hidden_state = {
             "f1": 0,
         }
@@ -193,13 +194,19 @@ class STOEnv(AbstractEnv):
             ],
             dtype=np.float32,
         ).squeeze()
-        obs = normalise_observation(obs, self.observation_bounds)
-        return obs, {
+        meta = {
             "achieved_goal": fmax1,
             "fdiff": fdiff,
             "f1": fmax1,
             "qfactor": q_factor,
+            "desired_goal": self.target_sample,
         }
+        obs = normalise_observation(obs, self.observation_bounds)
+        if self.verbose_return:
+            meta["amp"] = amp
+            meta["freqs"] = freqs
+            meta["params"] = self.device_params
+        return obs, meta
 
     def reset_device(self, device):
         device.setLayerMagnetisation("free", CVector(0.1, 0.1, 0.9))
