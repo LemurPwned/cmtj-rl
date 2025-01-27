@@ -102,6 +102,10 @@ def create_env(config: dict):
         env_cls, env_kwargs = configure_cims_env(env_config)
     elif env_type == "message":
         env_cls, env_kwargs = configure_message_env(env_config)
+    elif env_type == "calibration":
+        env_cls, env_kwargs = configure_calibration_env(env_config)
+    elif env_type == "trajectory":
+        env_cls, env_kwargs = configure_trajectory_env(env_config)
     else:
         raise ValueError(f"Invalid environment type: {env_type}")
     for k in ("int_time", "sim_time", "delay_time"):

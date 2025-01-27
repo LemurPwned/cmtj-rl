@@ -28,7 +28,7 @@ def create_n_layer_device(Ms_list: list[float], Ku_list: list[float]):
             mag=CVector(0, 0.1, 0.9),
             anis=Kdir,
             Ms=Ms_list[i],
-            thickness=1.0e-9 + +np.random.uniform(0, 1.2) * 1e-9,
+            thickness=1.0e-9 + np.random.uniform(0, 1.2) * 1e-9,
             cellSurface=surf,
             demagTensor=demag,
             damping=damping,
