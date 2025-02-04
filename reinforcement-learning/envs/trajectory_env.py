@@ -1,15 +1,39 @@
 from dataclasses import dataclass, field
+from typing import Literal, Union
 
 import gym
 import numpy as np
 from cmtj import *
 from cmtj.utils import FieldScan, VectorObj
 
-PARALLEL_THETA = np.deg2rad(88)
-ANTIPARALLEL_THETA = np.deg2rad(-88)
+import wandb
+
+# PARALLEL_THETA = np.deg2rad(0)
+# ANTIPARALLEL_THETA = np.deg2rad(180)
+
+PARALLEL_THETA = np.deg2rad(90)
+ANTIPARALLEL_THETA = np.deg2rad(270)
+# PARALLEL_CONDITION = np.asarray([0, 0, 1])
+# ANTIPARALLEL_CONDITION = np.asarray([0, 0, -1])
 
 
-def create_n_layer_device(Ms_list: list[float], Ku_list: list[float]):
+def normalise_observation_unit(
+    unit: float, key: str, observation_bounds: dict[str, dict[str, float]]
+):
+    # clip the unit to be between the bounds
+    unit = np.clip(
+        unit,
+        observation_bounds[key]["min"],
+        observation_bounds[key]["max"],
+    )
+    # normalise the unit to be between -1 and 1
+    unit = (unit - observation_bounds[key]["min"]) / (
+        observation_bounds[key]["max"] - observation_bounds[key]["min"]
+    )
+    return unit
+
+
+def create_n_layer_device(Ms: float, Ku: float):
     damping = 0.03
 
     beta = np.sqrt(0.69)
@@ -17,45 +41,146 @@ def create_n_layer_device(Ms_list: list[float], Ku_list: list[float]):
 
     surf = 15e-9 * 15e-9 * np.pi
     demag = [CVector(0, 0, 0), CVector(0, 0, 0), CVector(0, 0, 1)]
-    jlist = []
     Kdir = CVector(0.0, 0.1, 1.0)
-    for i in range(len(Ms_list)):
-        li = Layer.createSTTLayer(
-            f"layer_{i}",
-            mag=CVector(0, 0.1, 0.9),
-            anis=Kdir,
-            Ms=Ms_list[i],
-            thickness=1.0e-9 + np.random.uniform(0, 1.2) * 1e-9,
-            cellSurface=surf,
-            demagTensor=demag,
-            damping=damping,
-            SlonczewskiSpacerLayerParameter=0.69,
-            spinPolarisation=spinPolarisation,
-            beta=beta,
-        )
-        # mostly in y direction
-        pvector = FieldScan.angle2vector(
-            np.random.uniform(85, 90), np.random.uniform(86, 90)
-        )  # * np.random.choice([-1, 1])
-        li.setReferenceLayer(pvector)
-        li.setAnisotropyDriver(ScalarDriver.getConstantDriver(Ku_list[i]))
-        jlist.append(li)
-    j1 = Junction(jlist)
+    Kdir = CVector(1, 0.0, 0)
+    li = Layer.createSTTLayer(
+        f"layer_0",
+        mag=CVector(1, 0.0, 0.0),
+        anis=Kdir,
+        Ms=Ms,
+        thickness=1.0e-9 + np.random.uniform(0, 1.2) * 1e-9,
+        cellSurface=surf,
+        demagTensor=demag,
+        damping=damping,
+        SlonczewskiSpacerLayerParameter=0.69,
+        spinPolarisation=spinPolarisation,
+        beta=beta,
+    )
+    # mostly in y direction
+    # pvector = CVector(1, 0, 0)
+    pvector = FieldScan.angle2vector(
+        np.random.uniform(85, 89), 0.0
+    )  # * np.random.choice([-1, 1])
+    li.setReferenceLayer(pvector)
+    li.setAnisotropyDriver(ScalarDriver.getConstantDriver(Ku))
+    j1 = Junction([li])
+    j1.runSimulation(50e-9, 1e-12, 1e-12)
+    j1.clearLog()
     return j1
+
+
+class Conditions:
+    def __init__(self, mode: Literal["vector", "angle"] = "vector"):
+        self.mode = mode
+        if self.mode == "vector":
+            self.parallel_condition = CVector(1, 0, 0)
+            self.antiparallel_condition = CVector(-1, 0, 0)
+        elif self.mode == "angle":
+            self.parallel_condition = np.deg2rad(90)
+            self.antiparallel_condition = np.deg2rad(270)
+        else:
+            raise ValueError(f"Invalid mode: {self.mode}")
+
+    def randomize_start_target_conditions(
+        self,
+    ) -> tuple[CVector, CVector] | tuple[float, float]:
+        start_condition = (
+            self.parallel_condition
+            if np.random.random() < 0.5
+            else self.antiparallel_condition
+        )
+        target_condition = (
+            self.antiparallel_condition
+            if start_condition == self.parallel_condition
+            else self.parallel_condition
+        )
+        return start_condition, target_condition
+
+    def get_obs_bounds(self) -> dict[str, dict[str, float]]:
+        if self.mode == "vector":
+            self.obs_bounds = {
+                "target": {"min": -1, "max": 1},
+                "mx": {"min": -1, "max": 1},
+                "my": {"min": -1, "max": 1},
+                "mz": {"min": -1, "max": 1},
+                "dmx": {"min": -2, "max": 2},
+                "dmy": {"min": -2, "max": 2},
+                "dmz": {"min": -2, "max": 2},
+            }
+        elif self.mode == "angle":
+            self.obs_bounds = {
+                "target": {"min": -2 * np.pi, "max": 2 * np.pi},
+                "theta": {"min": -np.pi, "max": np.pi},
+                "phi": {"min": -np.pi, "max": np.pi},
+                "dtheta": {"min": -2 * np.pi, "max": 2 * np.pi},
+                "dphi": {"min": -2 * np.pi, "max": 2 * np.pi},
+            }
+        return self.obs_bounds
 
 
 @dataclass
 class EnergyTracker:
     amplitudes: list[float] = field(default_factory=list)
+    timestamps: list[float] = field(default_factory=list)
     iterations: int = 0
     consecutive_target_reached: int = 0
 
-    def add_amplitude(self, amplitude: float):
+    def add_amplitude(self, amplitude: float, timestamp: float):
         self.amplitudes.append(amplitude)
+        self.timestamps.append(timestamp)
         self.iterations += 1
 
     def energy_integral(self, per_step_time: float):
         return self.iterations * per_step_time * np.sum(self.amplitudes)
+
+
+@dataclass
+class ObservationTrackerAngle:
+    prev_theta: float = 0
+    prev_phi: float = 0
+    theta_list: list[float] = field(default_factory=list)
+
+    def reset(self):
+        self.prev_theta = 0
+        self.prev_phi = 0
+
+    def add_observation(self, theta: float, phi: float):
+        self.theta_list.append(theta)
+        derivative_theta = theta - self.prev_theta
+        derivative_phi = phi - self.prev_phi
+        self.prev_theta = theta
+        self.prev_phi = phi
+        return derivative_theta, derivative_phi
+
+
+@dataclass
+class ObservationTrackerVector:
+    prev_mx: float = 0
+    prev_my: float = 0
+    prev_mz: float = 0
+    mx_list: list[float] = field(default_factory=list)
+    my_list: list[float] = field(default_factory=list)
+    mz_list: list[float] = field(default_factory=list)
+
+    def reset(self):
+        self.prev_mx = 0
+        self.prev_my = 0
+        self.prev_mz = 0
+        self.mx_list = []
+        self.my_list = []
+        self.mz_list = []
+
+    def add_observation(self, mx: float, my: float, mz: float):
+        self.mx_list.append(mx)
+        self.my_list.append(my)
+        self.mz_list.append(mz)
+        derivative_mx = mx - self.prev_mx
+        derivative_my = my - self.prev_my
+        derivative_mz = mz - self.prev_mz
+        self.prev_mx = mx
+        self.prev_my = my
+        self.prev_mz = mz
+        return derivative_mx, derivative_my, derivative_mz
 
 
 class TrajectoryEnv(gym.Env):
@@ -73,15 +198,17 @@ class TrajectoryEnv(gym.Env):
         self.per_sample_time = per_sample_time
         self.int_time = int_time
         self.device_bounds = {
-            "K": {"min": 600e3, "max": 1200e3},
-            "Ms": {"min": 0.75, "max": 0.95},
+            # "K": {"min": 600e3, "max": 1200e3},
+            # "K": {"min": 800e3, "max": 900e3},
+            # "Ms": {"min": 0.80, "max": 0.90},
+            "K": {"min": 50, "max": 200e3},
+            "Ms": {"min": 0.5, "max": 1.5},
         }
+
+        self.conditions = Conditions(mode="vector")
+
         self.control_bounds = {"j": {"min": -8e13, "max": 8e13}}
-        self.observation_bounds = {
-            "target": {"min": ANTIPARALLEL_THETA, "max": PARALLEL_THETA},
-            "theta": {"min": -np.pi, "max": np.pi},
-            "phi": {"min": 0, "max": np.pi},
-        }
+        self.observation_bounds = self.conditions.get_obs_bounds()
 
         self.num_layers = 1
 
@@ -95,15 +222,15 @@ class TrajectoryEnv(gym.Env):
             {
                 "observation": obs_vector_space,
                 "achieved_goal": gym.spaces.Box(
-                    low=ANTIPARALLEL_THETA,
-                    high=PARALLEL_THETA,
-                    shape=(1,),
+                    low=-1,
+                    high=1,
+                    shape=(3,),
                     dtype=np.float32,
                 ),
                 "desired_goal": gym.spaces.Box(
-                    low=ANTIPARALLEL_THETA,
-                    high=PARALLEL_THETA,
-                    shape=(1,),
+                    low=-1,
+                    high=1,
+                    shape=(3,),
                     dtype=np.float32,
                 ),
             }
@@ -127,26 +254,42 @@ class TrajectoryEnv(gym.Env):
     def step(self, action: np.ndarray):
 
         self.j = self.continuous2real(action)
-        self.energy_tracker.add_amplitude(self.j)
-        extra_info = {}
+        self.energy_tracker.add_amplitude(
+            self.j, self.energy_tracker.iterations * self.per_sample_time * 1e9
+        )
         obs, normed_obs = self.compute_observation(self.j)
-        theta, _, _ = obs
+        achieved = None
+        if self.conditions.mode == "vector":
+            mx, my, mz, _, _, _ = obs
+            achieved = mx
+        elif self.conditions.mode == "angle":
+            theta, _, _, _, _ = obs
+            achieved = theta
 
-        angle_error = theta - self.target_condition
-        angle_penalty = -10 * (angle_error**2)
-        energy_penalty = -0.05 * self.per_sample_time * abs(self.j)
+        extra_info = {
+            "j": self.j[0] if isinstance(self.j, (np.ndarray, list)) else self.j,
+            "init_condition": self.init_condition.x,
+            "target_condition": self.target_condition.x,
+            "achieved": achieved,
+        }
+        try:
+            wandb.log(extra_info)
+        except:
+            ...
+
+        alignment_error = achieved - self.target_condition.x
+        alignment_penalty = -10 * (alignment_error**2)
+        energy_penalty = -0.05 * self.per_sample_time * abs(self.j) * 0
 
         progress_reward = 0
-        if abs(angle_error) < self.success_angle_threshold:
-            progress_reward = 5
-
-        reward = angle_penalty + energy_penalty + progress_reward
-
-        if abs(theta - self.target_condition) < self.success_angle_threshold:
-            reward += 10
+        self.success_threshold = 0.05
+        if abs(alignment_error) < self.success_threshold:
+            progress_reward = 10
             self.energy_tracker.consecutive_target_reached += 1
         else:
             self.energy_tracker.consecutive_target_reached = 0
+
+        reward = alignment_penalty + energy_penalty + progress_reward
         done, truncated = False, False
         if (
             self.energy_tracker.consecutive_target_reached
@@ -163,10 +306,14 @@ class TrajectoryEnv(gym.Env):
         reward = float(reward)
         ret_obs = {
             "observation": normed_obs,
-            "achieved_goal": np.asarray([theta]),
-            "desired_goal": np.asarray([self.target_condition]),
+            "achieved_goal": achieved,
+            "desired_goal": (
+                self.target_condition.x
+                if self.conditions.mode == "vector"
+                else self.target_condition
+            ),
         }
-
+        self.is_success = done and is_success
         return (
             ret_obs,
             reward,
@@ -174,7 +321,7 @@ class TrajectoryEnv(gym.Env):
             {
                 "TimeLimit.truncated": truncated,
                 "is_success": done and is_success,
-                "steps": self.counter,
+                "steps": self.energy_tracker.iterations,
                 **extra_info,
             },
         )
@@ -182,36 +329,129 @@ class TrajectoryEnv(gym.Env):
     def seed(self, seed=None):
         self.np_random = np.random.default_rng(seed)
 
+    def get_observations(
+        self,
+        log: dict,
+    ):
+        mx, my, mz = log["layer_0_mx"], log["layer_0_my"], log["layer_0_mz"]
+        # TODO add wait time or smoothing
+        normed_obs, obs = None, None
+        if self.conditions.mode == "vector":
+            last_n = 100
+            mx, my, mz = (
+                np.asarray(mx)[-last_n:].mean(),
+                np.asarray(my)[-last_n:].mean(),
+                np.asarray(mz)[-last_n:].mean(),
+            )
+            dmx, dmy, dmz = self.observation_tracker.add_observation(mx, my, mz)
+            obs = [self.target_condition, mx, my, mz, dmx, dmy, dmz]
+            normed_obs = [
+                normalise_observation_unit(
+                    self.target_condition, "target", self.observation_bounds
+                ),
+                normalise_observation_unit(mx, "mx", self.observation_bounds),
+                normalise_observation_unit(my, "my", self.observation_bounds),
+                normalise_observation_unit(mz, "mz", self.observation_bounds),
+                normalise_observation_unit(dmx, "dmx", self.observation_bounds),
+                normalise_observation_unit(dmy, "dmy", self.observation_bounds),
+                normalise_observation_unit(dmz, "dmz", self.observation_bounds),
+            ]
+        elif self.conditions.mode == "angle":
+            theta = np.arccos(mz).mean()
+            phi = np.arctan2(my, mx).mean()
+            dtheta, dphi = self.observation_tracker.add_observation(theta, phi)
+            obs = [self.target_condition, theta, phi, dtheta, dphi]
+            normed_obs = [
+                normalise_observation_unit(
+                    self.target_condition, "target", self.observation_bounds
+                ),
+                normalise_observation_unit(theta, "theta", self.observation_bounds),
+                normalise_observation_unit(dtheta, "dtheta", self.observation_bounds),
+                normalise_observation_unit(phi, "phi", self.observation_bounds),
+                normalise_observation_unit(dphi, "dphi", self.observation_bounds),
+            ]
+        normed_obs = np.asarray(normed_obs, dtype=np.float32)
+        obs = np.asarray(obs, dtype=np.float32)
+        return normed_obs, obs
+
     def compute_observation(self, j: float):
+        if isinstance(j, (np.ndarray, list)):
+            # print("[warn] j is an array")
+            j = j[0]
         log = self.run_simulation(j)
-        mx, my, mz = log["layer_0_mz"], log["layer_0_mx"], log["layer_0_my"]
-        # convert to polar coordinates
-        theta = np.arccos(mz)[-100:].mean()
-        phi = np.arctan2(my, mx)[-100:].mean()
-        # normalise theta and phi to be between -1 and 1
-        ntheta = (theta - self.observation_bounds["theta"]["min"]) / (
-            self.observation_bounds["theta"]["max"]
-            - self.observation_bounds["theta"]["min"]
-        )
-        nphi = (phi - self.observation_bounds["phi"]["min"]) / (
-            self.observation_bounds["phi"]["max"]
-            - self.observation_bounds["phi"]["min"]
-        )
-        ntarget = (self.target_condition - self.observation_bounds["target"]["min"]) / (
-            self.observation_bounds["target"]["max"]
-            - self.observation_bounds["target"]["min"]
-        )
-        obs = np.asarray([theta, phi, self.target_condition])
-        normed_obs = np.asarray([ntheta, nphi, ntarget], dtype=np.float32)
-        return obs, normed_obs
+        return self.get_observations(log)
+
+    def render(self, mode="human"):
+        if self.is_success:
+            import matplotlib.pyplot as plt
+
+            # Create full time array spanning the entire possible range
+            full_time = np.asarray(
+                [
+                    tindx * self.per_sample_time * 1e9
+                    for tindx in range(self.max_steps + 1)
+                ]
+            )
+            # Create array of current densities, filled with zeros
+            current_densities = np.asarray([0 for _ in range(self.max_steps + 1)])
+
+            actual_amplitudes = np.asarray(self.energy_tracker.amplitudes).squeeze()
+            current_densities[: len(actual_amplitudes)] = actual_amplitudes
+            # Add debug prints
+            print(f"Number of amplitudes: {len(self.energy_tracker.amplitudes)}")
+            print(f"First few amplitudes: {self.energy_tracker.amplitudes[:5]}")
+            print(f"Current densities shape: {current_densities.shape}")
+            print(f"Actual amplitudes shape: {actual_amplitudes.shape}")
+
+            # Create matplotlib figure with 2 subplots
+            fig, ax = plt.subplots(figsize=(10, 6))
+
+            # Plot current density on left y-axis
+            ax.plot(
+                full_time,
+                current_densities,
+                "b-",
+                linewidth=2,
+            )
+            ax.set_xlabel("Time (ns)")
+            ax.set_ylabel("Current Density (A/m²)", color="b")
+            ax.tick_params(axis="y", labelcolor="b")
+
+            # Add second y-axis for theta
+            ax_twin = ax.twinx()
+            theta_list = self.observation_tracker.theta_list
+            theta_full = np.zeros(len(full_time))
+            theta_full[: len(theta_list)] = theta_list
+            ax_twin.plot(full_time, np.rad2deg(theta_full), "r-", linewidth=2)
+            ax_twin.set_ylabel("Theta (deg)", color="r")
+            ax_twin.tick_params(axis="y", labelcolor="r")
+            ax.grid(True)
+            ax.set_title(
+                f"Max Current: {max(current_densities)/1e12:.4f} TA/m²; Min current: {min(current_densities)/1e12:.4f} TA/m²; ",
+                fontsize=16,
+            )
+            plt.tight_layout()
+
+            # Save plot to file and log to wandb
+            plt.savefig("current_density_plot.png")
+            wandb.log({"current_density_plot": wandb.Image("current_density_plot.png")})
+            plt.close()  # Close the figure to free memory
 
     def reset(self, seed=None, options=None):
         # reset the environment
         super().reset(seed=seed, options=options)
         self.np_random = np.random.default_rng(seed)
-        self.counter = 0
-        self.success_rate = 0
 
+        self.observation_tracker = (
+            ObservationTrackerVector()
+            if self.conditions.mode == "vector"
+            else ObservationTrackerAngle()
+        )
+        self.observation_tracker.reset()
+        self.energy_tracker = EnergyTracker()
+
+        self.success_rate = 0
+        self.is_success = False
         self.j = 0
 
         self.Ms = self.np_random.uniform(
@@ -221,25 +461,32 @@ class TrajectoryEnv(gym.Env):
             self.device_bounds["K"]["min"], self.device_bounds["K"]["max"]
         )
 
-        self.device = create_n_layer_device([self.Ms], [self.Ku])
+        self.device = create_n_layer_device(self.Ms, self.Ku)
 
-        self.init_condition = (
-            PARALLEL_THETA if self.np_random.random() < 0.5 else ANTIPARALLEL_THETA
+        self.init_condition, self.target_condition = (
+            self.conditions.randomize_start_target_conditions()
         )
-        self.target_condition = (
-            PARALLEL_THETA
-            if self.init_condition == ANTIPARALLEL_THETA
-            else ANTIPARALLEL_THETA
-        )
-        # relax with no current
-        self.device.setLayerMagnetisation(
-            f"layer_0", VectorObj(self.init_condition, 1e-4, 1.0).to_cvector()
-        )
-        self.device.runSimulation(15e-9, self.int_time, self.int_time)
+        dev_condition_set: CVector = self.init_condition
+        if self.conditions.mode == "angle":
+            # relax with no current
+            dev_condition_set = VectorObj(self.init_condition, 0.0, 1.0).to_cvector()
+        self.device.setLayerMagnetisation(f"layer_0", dev_condition_set)
+
+        self.device.runSimulation(5e-9, self.int_time, self.int_time)
         obs, normed_obs = self.compute_observation(self.j)
-        self.energy_tracker = EnergyTracker()
+        achieved = None
+        if self.conditions.mode == "vector":
+            mx, my, mz, _, _, _ = obs
+            achieved = mx
+        elif self.conditions.mode == "angle":
+            theta, _, _, _, _ = obs
+            achieved = theta
         return {
             "observation": normed_obs,
-            "achieved_goal": np.array([obs[-1]]),
-            "desired_goal": np.array([self.target_condition]),
+            "achieved_goal": achieved,
+            "desired_goal": (
+                self.target_condition.x
+                if self.conditions.mode == "vector"
+                else self.target_condition
+            ),
         }

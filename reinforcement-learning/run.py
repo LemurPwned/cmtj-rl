@@ -186,7 +186,7 @@ def run_experiment(args):
         n_eval_episodes=eval_cfg["n_eval_episodes"],
         eval_freq=eval_cfg["eval_freq"],
         deterministic=True,
-        render=False,
+        render=True,
     )
     model.learn(
         int(float(config["runtime"]["num_episodes"])),
