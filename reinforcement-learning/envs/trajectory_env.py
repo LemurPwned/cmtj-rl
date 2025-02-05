@@ -254,33 +254,26 @@ class TrajectoryEnv(gym.Env):
     def step(self, action: np.ndarray):
 
         self.j = self.continuous2real(action)
+        der_j = self.j - self.prev_j
+        self.prev_j = self.j
         self.energy_tracker.add_amplitude(
             self.j, self.energy_tracker.iterations * self.per_sample_time * 1e9
         )
+        done, truncated = False, False
         obs, normed_obs = self.compute_observation(self.j)
         achieved = None
         if self.conditions.mode == "vector":
-            mx, my, mz, _, _, _ = obs
+            _, mx, my, mz, _, _, _ = obs
             achieved = mx
         elif self.conditions.mode == "angle":
-            theta, _, _, _, _ = obs
+            _, theta, _, _, _, _ = obs
             achieved = theta
-
-        extra_info = {
-            "j": self.j[0] if isinstance(self.j, (np.ndarray, list)) else self.j,
-            "init_condition": self.init_condition.x,
-            "target_condition": self.target_condition.x,
-            "achieved": achieved,
-        }
-        try:
-            wandb.log(extra_info)
-        except:
-            ...
 
         alignment_error = achieved - self.target_condition.x
         alignment_penalty = -10 * (alignment_error**2)
-        energy_penalty = -0.05 * self.per_sample_time * abs(self.j) * 0
-
+        # energy_penalty = -0.5 * self.per_sample_time * np.log10(abs(self.j))
+        energy_penalty = -150 * np.log2(abs(self.j))
+        dj_penalty = -50 * np.log10(abs(der_j)) if abs(der_j) > 0 else 0
         progress_reward = 0
         self.success_threshold = 0.05
         if abs(alignment_error) < self.success_threshold:
@@ -288,15 +281,13 @@ class TrajectoryEnv(gym.Env):
             self.energy_tracker.consecutive_target_reached += 1
         else:
             self.energy_tracker.consecutive_target_reached = 0
-
-        reward = alignment_penalty + energy_penalty + progress_reward
-        done, truncated = False, False
+        reward = alignment_penalty + energy_penalty + progress_reward + dj_penalty
         if (
             self.energy_tracker.consecutive_target_reached
             >= self.consecutive_success_threshold
         ):
             done = True
-            reward += 2000
+            reward += 1000
         elif self.energy_tracker.iterations > self.max_steps:
             done = True
             truncated = True
@@ -314,6 +305,22 @@ class TrajectoryEnv(gym.Env):
             ),
         }
         self.is_success = done and is_success
+        extra_info = {
+            "current_density": (
+                float(self.j[0])
+                if isinstance(self.j, (np.ndarray, list))
+                else float(self.j)
+            ),
+            # "init_condition": self.init_condition.x,
+            # "target_condition": self.target_condition.x,
+            "target_diff": abs(achieved - self.target_condition.x),
+            "energy_penalty": energy_penalty,
+        }
+        try:
+            wandb.log(extra_info)
+            self.render()
+        except:
+            ...
         return (
             ret_obs,
             reward,
@@ -344,10 +351,10 @@ class TrajectoryEnv(gym.Env):
                 np.asarray(mz)[-last_n:].mean(),
             )
             dmx, dmy, dmz = self.observation_tracker.add_observation(mx, my, mz)
-            obs = [self.target_condition, mx, my, mz, dmx, dmy, dmz]
+            obs = [self.target_condition.x, mx, my, mz, dmx, dmy, dmz]
             normed_obs = [
                 normalise_observation_unit(
-                    self.target_condition, "target", self.observation_bounds
+                    self.target_condition.x, "target", self.observation_bounds
                 ),
                 normalise_observation_unit(mx, "mx", self.observation_bounds),
                 normalise_observation_unit(my, "my", self.observation_bounds),
@@ -372,7 +379,7 @@ class TrajectoryEnv(gym.Env):
             ]
         normed_obs = np.asarray(normed_obs, dtype=np.float32)
         obs = np.asarray(obs, dtype=np.float32)
-        return normed_obs, obs
+        return obs, normed_obs
 
     def compute_observation(self, j: float):
         if isinstance(j, (np.ndarray, list)):
@@ -395,14 +402,11 @@ class TrajectoryEnv(gym.Env):
             # Create array of current densities, filled with zeros
             current_densities = np.asarray([0 for _ in range(self.max_steps + 1)])
 
-            actual_amplitudes = np.asarray(self.energy_tracker.amplitudes).squeeze()
+            actual_amplitudes = (
+                np.asarray(self.energy_tracker.amplitudes).squeeze().flatten()
+            )
             current_densities[: len(actual_amplitudes)] = actual_amplitudes
             # Add debug prints
-            print(f"Number of amplitudes: {len(self.energy_tracker.amplitudes)}")
-            print(f"First few amplitudes: {self.energy_tracker.amplitudes[:5]}")
-            print(f"Current densities shape: {current_densities.shape}")
-            print(f"Actual amplitudes shape: {actual_amplitudes.shape}")
-
             # Create matplotlib figure with 2 subplots
             fig, ax = plt.subplots(figsize=(10, 6))
 
@@ -417,14 +421,6 @@ class TrajectoryEnv(gym.Env):
             ax.set_ylabel("Current Density (A/m²)", color="b")
             ax.tick_params(axis="y", labelcolor="b")
 
-            # Add second y-axis for theta
-            ax_twin = ax.twinx()
-            theta_list = self.observation_tracker.theta_list
-            theta_full = np.zeros(len(full_time))
-            theta_full[: len(theta_list)] = theta_list
-            ax_twin.plot(full_time, np.rad2deg(theta_full), "r-", linewidth=2)
-            ax_twin.set_ylabel("Theta (deg)", color="r")
-            ax_twin.tick_params(axis="y", labelcolor="r")
             ax.grid(True)
             ax.set_title(
                 f"Max Current: {max(current_densities)/1e12:.4f} TA/m²; Min current: {min(current_densities)/1e12:.4f} TA/m²; ",
@@ -449,10 +445,10 @@ class TrajectoryEnv(gym.Env):
         )
         self.observation_tracker.reset()
         self.energy_tracker = EnergyTracker()
-
         self.success_rate = 0
         self.is_success = False
         self.j = 0
+        self.prev_j = 0
 
         self.Ms = self.np_random.uniform(
             self.device_bounds["Ms"]["min"], self.device_bounds["Ms"]["max"]
@@ -476,10 +472,10 @@ class TrajectoryEnv(gym.Env):
         obs, normed_obs = self.compute_observation(self.j)
         achieved = None
         if self.conditions.mode == "vector":
-            mx, my, mz, _, _, _ = obs
+            _, mx, my, mz, _, _, _ = obs
             achieved = mx
         elif self.conditions.mode == "angle":
-            theta, _, _, _, _ = obs
+            _, theta, _, _, _ = obs
             achieved = theta
         return {
             "observation": normed_obs,
