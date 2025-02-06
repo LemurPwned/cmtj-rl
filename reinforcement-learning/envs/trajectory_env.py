@@ -106,6 +106,7 @@ class Conditions:
                 "dmx": {"min": -2, "max": 2},
                 "dmy": {"min": -2, "max": 2},
                 "dmz": {"min": -2, "max": 2},
+                "j": {"min": -8e13, "max": 8e13},
             }
         elif self.mode == "angle":
             self.obs_bounds = {
@@ -183,6 +184,17 @@ class ObservationTrackerVector:
         return derivative_mx, derivative_my, derivative_mz
 
 
+@dataclass
+class RewardWeights:
+    alignment_penalty: float = 10
+    energy_penalty: float = 150
+    dj_penalty: float = 0
+    progress_reward: float = 5
+    win_reward: float = 150
+    loss_reward: float = 500
+    max_j_margin_penalty: float = 30
+
+
 class TrajectoryEnv(gym.Env):
     def __init__(
         self,
@@ -190,8 +202,9 @@ class TrajectoryEnv(gym.Env):
         per_sample_time: float,
         int_time: float = 1e-13,
         success_angle_threshold: float = np.deg2rad(5),
-        consecutive_success_threshold: int = 5,
+        consecutive_success_threshold: int = 35,
     ):
+        self.reward_weights = RewardWeights()
         self.success_angle_threshold = success_angle_threshold
         self.consecutive_success_threshold = consecutive_success_threshold
         self.max_steps = max_steps
@@ -201,8 +214,8 @@ class TrajectoryEnv(gym.Env):
             # "K": {"min": 600e3, "max": 1200e3},
             # "K": {"min": 800e3, "max": 900e3},
             # "Ms": {"min": 0.80, "max": 0.90},
-            "K": {"min": 50, "max": 200e3},
-            "Ms": {"min": 0.5, "max": 1.5},
+            "K": {"min": 50e3, "max": 200e3},
+            "Ms": {"min": 0.8, "max": 1.2},
         }
 
         self.conditions = Conditions(mode="vector")
@@ -235,6 +248,15 @@ class TrajectoryEnv(gym.Env):
                 ),
             }
         )
+        wandb.init(
+            config={
+                **self.reward_weights.__dict__,
+                "max_steps": self.max_steps,
+                "per_sample_time": self.per_sample_time,
+                "int_time": self.int_time,
+                "consecutive_success_threshold": self.consecutive_success_threshold,
+            }
+        )
 
     def continuous2real(self, action: np.ndarray) -> np.ndarray:
         jreal = ((action + 1) / 2) * (
@@ -263,35 +285,50 @@ class TrajectoryEnv(gym.Env):
         obs, normed_obs = self.compute_observation(self.j)
         achieved = None
         if self.conditions.mode == "vector":
-            _, mx, my, mz, _, _, _ = obs
+            _, mx, my, mz, _, _, _, _ = obs
             achieved = mx
         elif self.conditions.mode == "angle":
-            _, theta, _, _, _, _ = obs
+            _, theta, _, _, _, _, _ = obs
             achieved = theta
 
         alignment_error = achieved - self.target_condition.x
-        alignment_penalty = -10 * (alignment_error**2)
+        alignment_penalty = -self.reward_weights.alignment_penalty * (
+            alignment_error**2
+        )
         # energy_penalty = -0.5 * self.per_sample_time * np.log10(abs(self.j))
-        energy_penalty = -150 * np.log2(abs(self.j))
-        dj_penalty = -50 * np.log10(abs(der_j)) if abs(der_j) > 0 else 0
+        energy_penalty = -self.reward_weights.energy_penalty * np.log2(abs(self.j))
+        dj_penalty = (
+            -self.reward_weights.dj_penalty * np.log10(abs(der_j))
+            if abs(der_j) > 0
+            else 0
+        )
+        max_j_margin_penalty = self.reward_weights.max_j_margin_penalty * abs(
+            abs(self.j) - self.control_bounds["j"]["max"]
+        )
         progress_reward = 0
         self.success_threshold = 0.05
         if abs(alignment_error) < self.success_threshold:
-            progress_reward = 10
+            progress_reward = self.reward_weights.progress_reward
             self.energy_tracker.consecutive_target_reached += 1
         else:
             self.energy_tracker.consecutive_target_reached = 0
-        reward = alignment_penalty + energy_penalty + progress_reward + dj_penalty
+        reward = (
+            alignment_penalty
+            + energy_penalty
+            + progress_reward
+            + dj_penalty
+            + max_j_margin_penalty
+        )
         if (
             self.energy_tracker.consecutive_target_reached
             >= self.consecutive_success_threshold
         ):
             done = True
-            reward += 1000
+            reward += self.reward_weights.win_reward
         elif self.energy_tracker.iterations > self.max_steps:
             done = True
             truncated = True
-            reward += -500
+            reward += self.reward_weights.loss_reward
 
         is_success = done and not truncated
         reward = float(reward)
@@ -336,10 +373,7 @@ class TrajectoryEnv(gym.Env):
     def seed(self, seed=None):
         self.np_random = np.random.default_rng(seed)
 
-    def get_observations(
-        self,
-        log: dict,
-    ):
+    def get_observations(self, log: dict, j: float):
         mx, my, mz = log["layer_0_mx"], log["layer_0_my"], log["layer_0_mz"]
         # TODO add wait time or smoothing
         normed_obs, obs = None, None
@@ -351,7 +385,7 @@ class TrajectoryEnv(gym.Env):
                 np.asarray(mz)[-last_n:].mean(),
             )
             dmx, dmy, dmz = self.observation_tracker.add_observation(mx, my, mz)
-            obs = [self.target_condition.x, mx, my, mz, dmx, dmy, dmz]
+            obs = [self.target_condition.x, mx, my, mz, dmx, dmy, dmz, j]
             normed_obs = [
                 normalise_observation_unit(
                     self.target_condition.x, "target", self.observation_bounds
@@ -362,12 +396,13 @@ class TrajectoryEnv(gym.Env):
                 normalise_observation_unit(dmx, "dmx", self.observation_bounds),
                 normalise_observation_unit(dmy, "dmy", self.observation_bounds),
                 normalise_observation_unit(dmz, "dmz", self.observation_bounds),
+                normalise_observation_unit(j, "j", self.observation_bounds),
             ]
         elif self.conditions.mode == "angle":
             theta = np.arccos(mz).mean()
             phi = np.arctan2(my, mx).mean()
             dtheta, dphi = self.observation_tracker.add_observation(theta, phi)
-            obs = [self.target_condition, theta, phi, dtheta, dphi]
+            obs = [self.target_condition, theta, phi, dtheta, dphi, j]
             normed_obs = [
                 normalise_observation_unit(
                     self.target_condition, "target", self.observation_bounds
@@ -376,6 +411,7 @@ class TrajectoryEnv(gym.Env):
                 normalise_observation_unit(dtheta, "dtheta", self.observation_bounds),
                 normalise_observation_unit(phi, "phi", self.observation_bounds),
                 normalise_observation_unit(dphi, "dphi", self.observation_bounds),
+                normalise_observation_unit(j, "j", self.observation_bounds),
             ]
         normed_obs = np.asarray(normed_obs, dtype=np.float32)
         obs = np.asarray(obs, dtype=np.float32)
@@ -386,7 +422,7 @@ class TrajectoryEnv(gym.Env):
             # print("[warn] j is an array")
             j = j[0]
         log = self.run_simulation(j)
-        return self.get_observations(log)
+        return self.get_observations(log, j)
 
     def render(self, mode="human"):
         if self.is_success:
@@ -472,10 +508,10 @@ class TrajectoryEnv(gym.Env):
         obs, normed_obs = self.compute_observation(self.j)
         achieved = None
         if self.conditions.mode == "vector":
-            _, mx, my, mz, _, _, _ = obs
+            _, mx, my, mz, _, _, _, _ = obs
             achieved = mx
         elif self.conditions.mode == "angle":
-            _, theta, _, _, _ = obs
+            _, theta, _, _, _, _ = obs
             achieved = theta
         return {
             "observation": normed_obs,
