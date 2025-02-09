@@ -1,3 +1,5 @@
+import os
+import uuid
 from dataclasses import dataclass, field
 from typing import Literal, Union
 
@@ -186,13 +188,14 @@ class ObservationTrackerVector:
 
 @dataclass
 class RewardWeights:
-    alignment_penalty: float = 10
-    energy_penalty: float = 150
-    dj_penalty: float = 0
+    alignment_penalty: float = 5
+    energy_penalty: float = 10
+    dj_penalty: float = 1e-3
     progress_reward: float = 5
     win_reward: float = 150
-    loss_reward: float = 500
-    max_j_margin_penalty: float = 30
+    loss_reward: float = 150
+    max_j_margin_penalty: float = 0
+    dm_penalty: float = 5
 
 
 class TrajectoryEnv(gym.Env):
@@ -214,8 +217,10 @@ class TrajectoryEnv(gym.Env):
             # "K": {"min": 600e3, "max": 1200e3},
             # "K": {"min": 800e3, "max": 900e3},
             # "Ms": {"min": 0.80, "max": 0.90},
-            "K": {"min": 50e3, "max": 200e3},
-            "Ms": {"min": 0.8, "max": 1.2},
+            # "K": {"min": 50e3, "max": 200e3},
+            # "Ms": {"min": 0.8, "max": 1.2},
+            "K": {"min": 190e3, "max": 200e3},
+            "Ms": {"min": 0.8, "max": 0.83},
         }
 
         self.conditions = Conditions(mode="vector")
@@ -276,6 +281,7 @@ class TrajectoryEnv(gym.Env):
     def step(self, action: np.ndarray):
 
         self.j = self.continuous2real(action)
+        prev_m = self.observation_tracker.prev_mx
         der_j = self.j - self.prev_j
         self.prev_j = self.j
         self.energy_tracker.add_amplitude(
@@ -284,26 +290,27 @@ class TrajectoryEnv(gym.Env):
         done, truncated = False, False
         obs, normed_obs = self.compute_observation(self.j)
         achieved = None
-        if self.conditions.mode == "vector":
-            _, mx, my, mz, _, _, _, _ = obs
-            achieved = mx
-        elif self.conditions.mode == "angle":
-            _, theta, _, _, _, _, _ = obs
-            achieved = theta
+        _, mx, my, mz, _, _, _, _ = obs
+        achieved = mx
 
+        dmx = mx - prev_m
+        dmx_penalty = -self.reward_weights.dm_penalty * dmx**2
         alignment_error = achieved - self.target_condition.x
         alignment_penalty = -self.reward_weights.alignment_penalty * (
             alignment_error**2
         )
         # energy_penalty = -0.5 * self.per_sample_time * np.log10(abs(self.j))
-        energy_penalty = -self.reward_weights.energy_penalty * np.log2(abs(self.j))
-        dj_penalty = (
-            -self.reward_weights.dj_penalty * np.log10(abs(der_j))
-            if abs(der_j) > 0
-            else 0
+        # energy_penalty = -self.reward_weights.energy_penalty * np.log10(
+        #     abs(self.j) + 1e-16
+        # )
+        energy_penalty = -self.reward_weights.energy_penalty * np.exp(
+            np.abs(self.j / self.control_bounds["j"]["max"])
         )
-        max_j_margin_penalty = self.reward_weights.max_j_margin_penalty * abs(
-            abs(self.j) - self.control_bounds["j"]["max"]
+        dj_penalty = (
+            -self.reward_weights.dj_penalty * (abs(der_j)) if abs(der_j) > 0 else 0
+        )
+        max_j_margin_penalty = self.reward_weights.max_j_margin_penalty * np.log10(
+            1 - (abs(self.j) / self.control_bounds["j"]["max"]) + 1e-13
         )
         progress_reward = 0
         self.success_threshold = 0.05
@@ -318,17 +325,20 @@ class TrajectoryEnv(gym.Env):
             + progress_reward
             + dj_penalty
             + max_j_margin_penalty
+            + dmx_penalty
         )
-        if (
-            self.energy_tracker.consecutive_target_reached
-            >= self.consecutive_success_threshold
-        ):
-            done = True
-            reward += self.reward_weights.win_reward
-        elif self.energy_tracker.iterations > self.max_steps:
-            done = True
-            truncated = True
-            reward += self.reward_weights.loss_reward
+        done, truncated, terminal_reward = self.terminal_condition()
+        reward += terminal_reward
+        # if (
+        #     self.energy_tracker.consecutive_target_reached
+        #     >= self.consecutive_success_threshold
+        # ):
+        #     done = True
+        #     reward += self.reward_weights.win_reward
+        # elif self.energy_tracker.iterations > self.max_steps:
+        #     done = True
+        #     truncated = True
+        #     reward += -self.reward_weights.loss_reward
 
         is_success = done and not truncated
         reward = float(reward)
@@ -348,10 +358,12 @@ class TrajectoryEnv(gym.Env):
                 if isinstance(self.j, (np.ndarray, list))
                 else float(self.j)
             ),
+            "abs(j)": (np.abs(self.j).squeeze()),
             # "init_condition": self.init_condition.x,
             # "target_condition": self.target_condition.x,
             "target_diff": abs(achieved - self.target_condition.x),
             "energy_penalty": energy_penalty,
+            "max_j_margin_penalty": max_j_margin_penalty,
         }
         try:
             wandb.log(extra_info)
@@ -370,6 +382,38 @@ class TrajectoryEnv(gym.Env):
             },
         )
 
+    def terminal_condition(self):
+        # look back at the last k steps and check if the target is reached
+        self.success_threshold = 0.05
+        if self.energy_tracker.iterations < self.max_steps:
+            return False, False, 0
+        k = self.consecutive_success_threshold
+        is_target_reached = np.all(
+            np.abs(
+                np.asarray(self.observation_tracker.mx_list)[-k:]
+                - self.target_condition.x
+            )
+            <= self.success_threshold
+        )
+        done, truncated = False, False
+
+        reward = 0
+        if is_target_reached:
+            done = True
+            reward = self.reward_weights.win_reward
+        else:
+            done = True
+            truncated = True
+            reward = -self.reward_weights.loss_reward
+
+        # look also at the last k steps and see if the current density is 0
+        punish_non_zero_current = np.power(
+            np.abs(np.asarray(self.energy_tracker.amplitudes)[-k:]), 0.25
+        )
+        reward -= 1e-4 * punish_non_zero_current.sum()
+        # print(f"done computing terminal: {is_target_reached}")
+        return done, truncated, reward
+
     def seed(self, seed=None):
         self.np_random = np.random.default_rng(seed)
 
@@ -377,42 +421,26 @@ class TrajectoryEnv(gym.Env):
         mx, my, mz = log["layer_0_mx"], log["layer_0_my"], log["layer_0_mz"]
         # TODO add wait time or smoothing
         normed_obs, obs = None, None
-        if self.conditions.mode == "vector":
-            last_n = 100
-            mx, my, mz = (
-                np.asarray(mx)[-last_n:].mean(),
-                np.asarray(my)[-last_n:].mean(),
-                np.asarray(mz)[-last_n:].mean(),
-            )
-            dmx, dmy, dmz = self.observation_tracker.add_observation(mx, my, mz)
-            obs = [self.target_condition.x, mx, my, mz, dmx, dmy, dmz, j]
-            normed_obs = [
-                normalise_observation_unit(
-                    self.target_condition.x, "target", self.observation_bounds
-                ),
-                normalise_observation_unit(mx, "mx", self.observation_bounds),
-                normalise_observation_unit(my, "my", self.observation_bounds),
-                normalise_observation_unit(mz, "mz", self.observation_bounds),
-                normalise_observation_unit(dmx, "dmx", self.observation_bounds),
-                normalise_observation_unit(dmy, "dmy", self.observation_bounds),
-                normalise_observation_unit(dmz, "dmz", self.observation_bounds),
-                normalise_observation_unit(j, "j", self.observation_bounds),
-            ]
-        elif self.conditions.mode == "angle":
-            theta = np.arccos(mz).mean()
-            phi = np.arctan2(my, mx).mean()
-            dtheta, dphi = self.observation_tracker.add_observation(theta, phi)
-            obs = [self.target_condition, theta, phi, dtheta, dphi, j]
-            normed_obs = [
-                normalise_observation_unit(
-                    self.target_condition, "target", self.observation_bounds
-                ),
-                normalise_observation_unit(theta, "theta", self.observation_bounds),
-                normalise_observation_unit(dtheta, "dtheta", self.observation_bounds),
-                normalise_observation_unit(phi, "phi", self.observation_bounds),
-                normalise_observation_unit(dphi, "dphi", self.observation_bounds),
-                normalise_observation_unit(j, "j", self.observation_bounds),
-            ]
+        last_n = 100
+        mx, my, mz = (
+            np.asarray(mx)[-last_n:].mean(),
+            np.asarray(my)[-last_n:].mean(),
+            np.asarray(mz)[-last_n:].mean(),
+        )
+        dmx, dmy, dmz = self.observation_tracker.add_observation(mx, my, mz)
+        obs = [self.target_condition.x, mx, my, mz, dmx, dmy, dmz, j]
+        normed_obs = [
+            normalise_observation_unit(
+                self.target_condition.x, "target", self.observation_bounds
+            ),
+            normalise_observation_unit(mx, "mx", self.observation_bounds),
+            normalise_observation_unit(my, "my", self.observation_bounds),
+            normalise_observation_unit(mz, "mz", self.observation_bounds),
+            normalise_observation_unit(dmx, "dmx", self.observation_bounds),
+            normalise_observation_unit(dmy, "dmy", self.observation_bounds),
+            normalise_observation_unit(dmz, "dmz", self.observation_bounds),
+            normalise_observation_unit(j, "j", self.observation_bounds),
+        ]
         normed_obs = np.asarray(normed_obs, dtype=np.float32)
         obs = np.asarray(obs, dtype=np.float32)
         return obs, normed_obs
@@ -450,24 +478,64 @@ class TrajectoryEnv(gym.Env):
             ax.plot(
                 full_time,
                 current_densities,
-                "b-",
+                "-",
+                color="navy",
                 linewidth=2,
             )
             ax.set_xlabel("Time (ns)")
-            ax.set_ylabel("Current Density (A/m²)", color="b")
-            ax.tick_params(axis="y", labelcolor="b")
+            ax.set_ylabel("Current Density (A/m²)", color="navy")
+            ax.tick_params(axis="y", labelcolor="navy")
 
             ax.grid(True)
             ax.set_title(
                 f"Max Current: {max(current_densities)/1e12:.4f} TA/m²; Min current: {min(current_densities)/1e12:.4f} TA/m²; ",
                 fontsize=16,
             )
+
+            # draw vertical line where the eval is done
+            ax.axvline(
+                x=(self.max_steps - self.consecutive_success_threshold)
+                * self.per_sample_time
+                * 1e9,
+                color="forestgreen",
+                linestyle="--",
+            )
+            ax_tw = ax.twinx()
+
+            mx_list = np.asarray(self.observation_tracker.mx_list)
+            ax_tw.plot(
+                full_time[: len(mx_list)],
+                mx_list,
+                "-",
+                color="crimson",
+                linewidth=2,
+            )
+            ax_tw.plot(
+                full_time[: len(mx_list)][-1],
+                mx_list[-1],
+                "o",
+                color="crimson",
+                linewidth=3,
+            )
+            ax_tw.set_ylabel("Trajectory", color="crimson")
+            ax_tw.tick_params(axis="y", labelcolor="crimson")
             plt.tight_layout()
 
             # Save plot to file and log to wandb
-            plt.savefig("current_density_plot.png")
-            wandb.log({"current_density_plot": wandb.Image("current_density_plot.png")})
+            # generate uuiid
+            plot_id = uuid.uuid4()
+            plt.savefig(f"current_density_plot_{plot_id}.png")
+            wandb.log(
+                {
+                    "current_density_plot": wandb.Image(
+                        f"current_density_plot_{plot_id}.png"
+                    )
+                }
+            )
             plt.close()  # Close the figure to free memory
+
+            # delete the file
+            os.remove(f"current_density_plot_{plot_id}.png")
 
     def reset(self, seed=None, options=None):
         # reset the environment
