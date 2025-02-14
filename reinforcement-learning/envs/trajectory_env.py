@@ -18,6 +18,9 @@ ANTIPARALLEL_THETA = np.deg2rad(270)
 # PARALLEL_CONDITION = np.asarray([0, 0, 1])
 # ANTIPARALLEL_CONDITION = np.asarray([0, 0, -1])
 
+J_OFFSET = 6
+GLOBAL_J_BOUNDS = {"min": -13.9 + J_OFFSET, "max": 13.9 - J_OFFSET}
+
 
 def normalise_observation_unit(
     unit: float, key: str, observation_bounds: dict[str, dict[str, float]]
@@ -108,7 +111,8 @@ class Conditions:
                 "dmx": {"min": -2, "max": 2},
                 "dmy": {"min": -2, "max": 2},
                 "dmz": {"min": -2, "max": 2},
-                "j": {"min": -8e13, "max": 8e13},
+                # "j": {"min": -8e13, "max": 8e13},
+                "j": GLOBAL_J_BOUNDS,  # logscale
             }
         elif self.mode == "angle":
             self.obs_bounds = {
@@ -190,10 +194,10 @@ class ObservationTrackerVector:
 class RewardWeights:
     alignment_penalty: float = 5
     energy_penalty: float = 10
-    dj_penalty: float = 1e-3
+    dj_penalty: float = 1e-4
     progress_reward: float = 5
-    win_reward: float = 150
-    loss_reward: float = 150
+    win_reward: float = 850
+    loss_reward: float = 550
     max_j_margin_penalty: float = 0
     dm_penalty: float = 5
 
@@ -225,7 +229,7 @@ class TrajectoryEnv(gym.Env):
 
         self.conditions = Conditions(mode="vector")
 
-        self.control_bounds = {"j": {"min": -8e13, "max": 8e13}}
+        self.control_bounds = {"j": GLOBAL_J_BOUNDS}
         self.observation_bounds = self.conditions.get_obs_bounds()
 
         self.num_layers = 1
@@ -279,8 +283,9 @@ class TrajectoryEnv(gym.Env):
         return self.device.getLog()
 
     def step(self, action: np.ndarray):
-
-        self.j = self.continuous2real(action)
+        j_exponent = self.continuous2real(action)
+        self.j = np.power(10, np.abs(j_exponent) + J_OFFSET) * np.sign(j_exponent)
+        # print(f"j_exponent: {j_exponent}, j: {self.j}")
         prev_m = self.observation_tracker.prev_mx
         der_j = self.j - self.prev_j
         self.prev_j = self.j
@@ -304,13 +309,13 @@ class TrajectoryEnv(gym.Env):
         #     abs(self.j) + 1e-16
         # )
         energy_penalty = -self.reward_weights.energy_penalty * np.exp(
-            np.abs(self.j / self.control_bounds["j"]["max"])
+            np.abs(j_exponent / self.control_bounds["j"]["max"])
         )
         dj_penalty = (
             -self.reward_weights.dj_penalty * (abs(der_j)) if abs(der_j) > 0 else 0
         )
         max_j_margin_penalty = self.reward_weights.max_j_margin_penalty * np.log10(
-            1 - (abs(self.j) / self.control_bounds["j"]["max"]) + 1e-13
+            1 - (abs(j_exponent) / self.control_bounds["j"]["max"]) + 1e-13
         )
         progress_reward = 0
         self.success_threshold = 0.05
@@ -351,6 +356,15 @@ class TrajectoryEnv(gym.Env):
                 else self.target_condition
             ),
         }
+        reward_components = {
+            "alignment_penalty": alignment_penalty,
+            "energy_penalty": energy_penalty,
+            "progress_reward": progress_reward,
+            "dj_penalty": dj_penalty,
+            "max_j_margin_penalty": max_j_margin_penalty,
+            "dmx_penalty": dmx_penalty,
+        }
+        # print(f"reward: {reward_components}")
         self.is_success = done and is_success
         extra_info = {
             "current_density": (
@@ -362,8 +376,9 @@ class TrajectoryEnv(gym.Env):
             # "init_condition": self.init_condition.x,
             # "target_condition": self.target_condition.x,
             "target_diff": abs(achieved - self.target_condition.x),
-            "energy_penalty": energy_penalty,
-            "max_j_margin_penalty": max_j_margin_penalty,
+            **reward_components,
+            # "energy_penalty": energy_penalty,
+            # "max_j_margin_penalty": max_j_margin_penalty,
         }
         try:
             wandb.log(extra_info)
@@ -408,9 +423,9 @@ class TrajectoryEnv(gym.Env):
 
         # look also at the last k steps and see if the current density is 0
         punish_non_zero_current = np.power(
-            np.abs(np.asarray(self.energy_tracker.amplitudes)[-k:]), 0.25
+            np.abs(np.asarray(self.energy_tracker.amplitudes)[-k:]), 0.1
         )
-        reward -= 1e-4 * punish_non_zero_current.sum()
+        # reward -= 1e-4 * punish_non_zero_current.sum()
         # print(f"done computing terminal: {is_target_reached}")
         return done, truncated, reward
 
