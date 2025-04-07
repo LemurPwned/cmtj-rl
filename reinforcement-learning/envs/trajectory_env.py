@@ -1,7 +1,7 @@
 import os
 import uuid
 from dataclasses import dataclass, field
-from typing import Literal, Union
+from typing import Literal
 
 import gym
 import numpy as np
@@ -18,8 +18,9 @@ ANTIPARALLEL_THETA = np.deg2rad(270)
 # PARALLEL_CONDITION = np.asarray([0, 0, 1])
 # ANTIPARALLEL_CONDITION = np.asarray([0, 0, -1])
 
-J_OFFSET = 6
-GLOBAL_J_BOUNDS = {"min": -13.9 + J_OFFSET, "max": 13.9 - J_OFFSET}
+J_OFFSET = 10
+J_BOUND = 12.0
+GLOBAL_J_BOUNDS = {"min": -J_BOUND + J_OFFSET, "max": J_BOUND - J_OFFSET}
 
 
 def normalise_observation_unit(
@@ -53,7 +54,7 @@ def create_n_layer_device(Ms: float, Ku: float):
         mag=CVector(1, 0.0, 0.0),
         anis=Kdir,
         Ms=Ms,
-        thickness=1.0e-9 + np.random.uniform(0, 1.2) * 1e-9,
+        thickness=2.0e-9,
         cellSurface=surf,
         demagTensor=demag,
         damping=damping,
@@ -88,7 +89,7 @@ class Conditions:
 
     def randomize_start_target_conditions(
         self,
-    ) -> tuple[CVector, CVector] | tuple[float, float]:
+    ) -> tuple[CVector, CVector]:
         start_condition = (
             self.parallel_condition
             if np.random.random() < 0.5
@@ -192,14 +193,15 @@ class ObservationTrackerVector:
 
 @dataclass
 class RewardWeights:
-    alignment_penalty: float = 5
-    energy_penalty: float = 10
-    dj_penalty: float = 1e-4
+    alignment_penalty: float = 15
+    energy_penalty: float = 2
+    dj_penalty: float = 1
     progress_reward: float = 5
-    win_reward: float = 850
-    loss_reward: float = 550
+    win_reward: float = 1500
+    loss_reward: float = 1000
     max_j_margin_penalty: float = 0
-    dm_penalty: float = 5
+    dm_penalty: float = 0
+    unnecessary_penalty: float = 0
 
 
 class TrajectoryEnv(gym.Env):
@@ -264,6 +266,8 @@ class TrajectoryEnv(gym.Env):
                 "per_sample_time": self.per_sample_time,
                 "int_time": self.int_time,
                 "consecutive_success_threshold": self.consecutive_success_threshold,
+                "J_OFFSET": J_OFFSET,
+                "J_BOUND": J_BOUND,
             }
         )
 
@@ -287,7 +291,9 @@ class TrajectoryEnv(gym.Env):
         self.j = np.power(10, np.abs(j_exponent) + J_OFFSET) * np.sign(j_exponent)
         # print(f"j_exponent: {j_exponent}, j: {self.j}")
         prev_m = self.observation_tracker.prev_mx
+        self.prev_exponent = j_exponent
         der_j = self.j - self.prev_j
+        der_exponent = j_exponent - self.prev_exponent
         self.prev_j = self.j
         self.energy_tracker.add_amplitude(
             self.j, self.energy_tracker.iterations * self.per_sample_time * 1e9
@@ -304,24 +310,29 @@ class TrajectoryEnv(gym.Env):
         alignment_penalty = -self.reward_weights.alignment_penalty * (
             alignment_error**2
         )
-        # energy_penalty = -0.5 * self.per_sample_time * np.log10(abs(self.j))
+        energy_penalty = -self.reward_weights.energy_penalty * np.abs(j_exponent)
         # energy_penalty = -self.reward_weights.energy_penalty * np.log10(
         #     abs(self.j) + 1e-16
         # )
-        energy_penalty = -self.reward_weights.energy_penalty * np.exp(
-            np.abs(j_exponent / self.control_bounds["j"]["max"])
-        )
-        dj_penalty = (
-            -self.reward_weights.dj_penalty * (abs(der_j)) if abs(der_j) > 0 else 0
-        )
+        # energy_penalty = -self.reward_weights.energy_penalty * np.exp(
+        #     np.abs(j_exponent / self.control_bounds["j"]["max"])
+        # )
+        dj_penalty = -self.reward_weights.dj_penalty * (j_exponent) ** 2
+        # dj_penalty = (
+        #     -self.reward_weights.dj_penalty * (abs(der_j)) if abs(der_j) > 0 else 0
+        # )
         max_j_margin_penalty = self.reward_weights.max_j_margin_penalty * np.log10(
             1 - (abs(j_exponent) / self.control_bounds["j"]["max"]) + 1e-13
         )
+        unnecessary_penalty = 0
         progress_reward = 0
         self.success_threshold = 0.05
         if abs(alignment_error) < self.success_threshold:
             progress_reward = self.reward_weights.progress_reward
             self.energy_tracker.consecutive_target_reached += 1
+            unnecessary_penalty = -self.reward_weights.unnecessary_penalty * np.abs(
+                j_exponent
+            )
         else:
             self.energy_tracker.consecutive_target_reached = 0
         reward = (
@@ -331,6 +342,7 @@ class TrajectoryEnv(gym.Env):
             + dj_penalty
             + max_j_margin_penalty
             + dmx_penalty
+            + unnecessary_penalty
         )
         done, truncated, terminal_reward = self.terminal_condition()
         reward += terminal_reward
@@ -363,6 +375,7 @@ class TrajectoryEnv(gym.Env):
             "dj_penalty": dj_penalty,
             "max_j_margin_penalty": max_j_margin_penalty,
             "dmx_penalty": dmx_penalty,
+            "unnecessary_penalty": unnecessary_penalty,
         }
         # print(f"reward: {reward_components}")
         self.is_success = done and is_success
@@ -567,6 +580,7 @@ class TrajectoryEnv(gym.Env):
         self.success_rate = 0
         self.is_success = False
         self.j = 0
+        self.prev_exponent = 0
         self.prev_j = 0
 
         self.Ms = self.np_random.uniform(

@@ -2,6 +2,7 @@ from envs.auto_callibrate_sensor_env import CallibrationEnv
 from envs.cims_env import CIMSEnv
 from envs.forced_oscillator import ForcedOscillatorEnv
 from envs.muiltibit import Multibit
+from envs.perp_switching import PerpSwitchingEnv
 from envs.qfactor_env import QfactorEnv
 from envs.sensor_env import SensorEnv
 from envs.sensor_toy import ToySensorEnv
@@ -9,6 +10,15 @@ from envs.single_oscillator import SingleOscillatorEnv
 from envs.sto_env import STOEnv
 from envs.toy_env import ToyEnv
 from envs.trajectory_env import TrajectoryEnv
+
+
+def configure_perp_switching_env(env_config: dict):
+    init_config = {
+        "max_steps": 30,
+        "per_sample_time": 0.1e-9,
+        "int_time": 1e-13,
+    }
+    return (PerpSwitchingEnv, init_config | env_config)
 
 
 def configure_trajectory_env(env_config: dict):

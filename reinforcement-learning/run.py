@@ -106,6 +106,8 @@ def create_env(config: dict):
         env_cls, env_kwargs = configure_calibration_env(env_config)
     elif env_type == "trajectory":
         env_cls, env_kwargs = configure_trajectory_env(env_config)
+    elif env_type == "perp_switching":
+        env_cls, env_kwargs = configure_perp_switching_env(env_config)
     else:
         raise ValueError(f"Invalid environment type: {env_type}")
     for k in ("int_time", "sim_time", "delay_time"):
