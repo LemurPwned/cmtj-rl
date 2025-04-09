@@ -19,7 +19,11 @@ J_BOUND = 12.9
 GLOBAL_J_BOUNDS = {"min": -J_BOUND + J_OFFSET, "max": J_BOUND - J_OFFSET}
 V_BOUNDS = {"min": -1, "max": 1}
 # K_BOUND = {"min": 190e3, "max": 200e3}
-K_BOUND = {"min": 0.8e6, "max": 1.5e6}
+# K_BOUND = {"min": 0.8e6, "max": 2.e6}
+# MS_BOUND = {"min": 0.8, "max": 0.95}
+
+K_BOUND = {"min": 1e6, "max": 1.1e6}
+MS_BOUND = {"min": 0.94, "max": 0.95}
 DK = 0.25
 
 
@@ -47,13 +51,13 @@ def create_n_layer_device(Ms: float, Ku: float):
 
     surf = 15e-9 * 15e-9 * np.pi
     demag = [CVector(0, 0, 0), CVector(0, 0, 0), CVector(0, 0, 1)]
-    Kdir = CVector(0.0, 0.0, 1.0)
+    Kdir = CVector(0.1, 0.1, 1.0)
     li = Layer.createSTTLayer(
         f"layer_0",
-        mag=CVector(0, 0.0, 1.0),
+        mag=CVector(0.1, 0.1, 1.0),
         anis=Kdir,
         Ms=Ms,
-        thickness=1.0e-9 + np.random.uniform(0, 1.2) * 1e-9,
+        thickness=1.0e-9 + np.random.uniform(0, 0.5) * 1e-9,
         cellSurface=surf,
         demagTensor=demag,
         damping=damping,
@@ -67,7 +71,7 @@ def create_n_layer_device(Ms: float, Ku: float):
     li.setReferenceLayer(pvector)
     li.setAnisotropyDriver(ScalarDriver.getConstantDriver(Ku))
     j1 = Junction([li])
-    j1.runSimulation(50e-9, 1e-12, 1e-12)
+    j1.runSimulation(30e-9, 1e-12, 1e-12)
     j1.clearLog()
     return j1
 
@@ -198,7 +202,7 @@ class PerpSwitchingEnv(gym.Env):
             # "K": {"min": 50e3, "max": 200e3},
             # "Ms": {"min": 0.8, "max": 1.2},
             "K": K_BOUND,
-            "Ms": {"min": 0.8, "max": 0.95},
+            "Ms": MS_BOUND,
             "dK": DK,
         }
 
@@ -315,7 +319,10 @@ class PerpSwitchingEnv(gym.Env):
         # energy_penalty = -self.reward_weights.energy_penalty * np.exp(
         #     np.abs(j_exponent / self.control_bounds["j"]["max"])
         # )
-        dj_penalty = -self.reward_weights.dj_penalty * (der_exponent) ** 2
+        # dj_penalty = -self.reward_weights.dj_penalty * (der_exponent) ** 2
+        action_mag_punishment = (
+            3 * np.power(action, 2).sum() / self.action_space.shape[0]
+        )
         # dj_penalty = (
         #     -self.reward_weights.dj_penalty * (abs(der_j)) if abs(der_j) > 0 else 0
         # )
@@ -337,7 +344,8 @@ class PerpSwitchingEnv(gym.Env):
             alignment_penalty
             + energy_penalty
             + progress_reward
-            + dj_penalty
+            # + dj_penalty
+            + action_mag_punishment
             + max_j_margin_penalty
             + dmz_penalty
             + unnecessary_penalty
@@ -370,7 +378,7 @@ class PerpSwitchingEnv(gym.Env):
             "alignment_penalty": alignment_penalty,
             "energy_penalty": energy_penalty,
             "progress_reward": progress_reward,
-            "dj_penalty": dj_penalty,
+            "action_mag_punishment": action_mag_punishment,
             "max_j_margin_penalty": max_j_margin_penalty,
             "dmz_penalty": dmz_penalty,
             "unnecessary_penalty": unnecessary_penalty,
