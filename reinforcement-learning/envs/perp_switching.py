@@ -76,6 +76,35 @@ def create_n_layer_device(Ms: float, Ku: float):
     return j1
 
 
+def device_simulation(
+    device: Junction,
+    j_density: float,
+    k: float,
+    per_sample_time: float,
+    int_time: float,
+):
+    device.clearLog()
+    device.setLayerCurrentDriver(
+        f"layer_0",
+        constantDriver(j_density),
+    )
+    if k == 0:
+        device.setLayerAnisotropyDriver(
+            "all",
+            ScalarDriver.getConstantDriver(k),
+        )
+    device.setLayerExternalFieldDriver(
+        "all",
+        AxialDriver(
+            constantDriver(0),
+            constantDriver(1e3),  # must bias the field
+            constantDriver(0),
+        ),
+    )
+    device.runSimulation(per_sample_time, int_time, int_time)
+    return device.getLog()
+
+
 class Conditions:
     def __init__(self, mode: Literal["vector", "angle"] = "vector"):
         self.mode = mode
@@ -236,17 +265,25 @@ class PerpSwitchingEnv(gym.Env):
                 ),
             }
         )
-        # wandb.init(
-        #     config={
-        #         **self.reward_weights.__dict__,
-        #         "max_steps": self.max_steps,
-        #         "per_sample_time": self.per_sample_time,
-        #         "int_time": self.int_time,
-        #         "consecutive_success_threshold": self.consecutive_success_threshold,
-        #         "J_OFFSET": J_OFFSET,
-        #         "J_BOUND": J_BOUND,
-        #     }
-        # )
+        self.use_reference_device = True
+        self.reference_device = None
+        self.reference_tracker = ObservationTrackerVector()
+        wandb.init(
+            project="Perpendicular Switching",
+            name="perp_switching_experiment",
+            config={
+                **self.reward_weights.__dict__,
+                "max_steps": self.max_steps,
+                "per_sample_time": self.per_sample_time,
+                "int_time": self.int_time,
+                "consecutive_success_threshold": self.consecutive_success_threshold,
+                "J_OFFSET": J_OFFSET,
+                "J_BOUND": J_BOUND,
+            },
+            save_code=True,
+            # settings=wandb.Settings(code_dir=os.path.abspath(__file__))
+        )
+        wandb.run.log_code(".", include_fn=lambda path: path == __file__)
 
     def continuous2real(self, action: np.ndarray) -> np.ndarray:
         jaction = action[0]
@@ -260,25 +297,19 @@ class PerpSwitchingEnv(gym.Env):
         return jreal, vreal
 
     def run_simulation(self, j_density: float, k: float):
-        self.device.clearLog()
-        self.device.setLayerCurrentDriver(
-            f"layer_0",
-            constantDriver(j_density),
+        base_log = device_simulation(
+            self.device, j_density, k, self.per_sample_time, self.int_time
         )
-        self.device.setLayerAnisotropyDriver(
-            "all",
-            ScalarDriver.getConstantDriver(k),
-        )
-        self.device.setLayerExternalFieldDriver(
-            "all",
-            AxialDriver(
-                constantDriver(0),
-                constantDriver(1e3),  # must bias the field
-                constantDriver(0),
-            ),
-        )
-        self.device.runSimulation(self.per_sample_time, self.int_time, self.int_time)
-        return self.device.getLog()
+        if self.use_reference_device:
+            ref_log = device_simulation(
+                self.reference_device,
+                j_density,
+                0,
+                self.per_sample_time,
+                self.int_time,
+            )
+            return base_log, ref_log
+        return base_log
 
     def step(self, action: np.ndarray):
         j_exponent, self.V = self.continuous2real(action)
@@ -492,7 +523,23 @@ class PerpSwitchingEnv(gym.Env):
             j = j[0]
         if isinstance(v, (np.ndarray, list)):
             v = v[0]
-        log = self.run_simulation(j, k)
+        if self.use_reference_device:
+            log, ref_log = self.run_simulation(j, k)
+            mx, my, mz = (
+                ref_log["layer_0_mx"],
+                ref_log["layer_0_my"],
+                ref_log["layer_0_mz"],
+            )
+            last_n = 100
+            mx, my, mz = (
+                np.asarray(mx)[-last_n:].mean(),
+                np.asarray(my)[-last_n:].mean(),
+                np.asarray(mz)[-last_n:].mean(),
+            )
+            self.reference_tracker.add_observation(mx, my, mz, 0)
+            return self.get_observations(log, j, v, k)
+        else:
+            log = self.run_simulation(j, k)
         return self.get_observations(log, j, v, k)
 
     def render(self, mode="human"):
@@ -513,9 +560,12 @@ class PerpSwitchingEnv(gym.Env):
                 np.asarray(self.energy_tracker.amplitudes).squeeze().flatten()
             )
             current_densities[: len(actual_amplitudes)] = actual_amplitudes
-            # Add debug prints
-            # Create matplotlib figure with 2 subplots
-            fig, ax = plt.subplots(figsize=(10, 6))
+
+            if self.use_reference_device:
+                fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(20, 6))
+                ax = ax1
+            else:
+                fig, ax = plt.subplots(figsize=(10, 6))
 
             # Plot current density on left y-axis
             ax.plot(
@@ -531,7 +581,8 @@ class PerpSwitchingEnv(gym.Env):
 
             ax.grid(True)
             ax.set_title(
-                f"Max Current: {max(current_densities)/1e12:.4f} TA/m²; Min current: {min(current_densities)/1e12:.4f} TA/m²; ",
+                f"Max Current: {max(current_densities)/1e12:.4f} TA/m²; "
+                f"Min current: {min(current_densities)/1e12:.4f} TA/m²; ",
                 fontsize=16,
             )
 
@@ -579,10 +630,32 @@ class PerpSwitchingEnv(gym.Env):
             ax_k.set_ylabel("K value (J/m³)", color="forestgreen")
             ax_k.tick_params(axis="y", labelcolor="forestgreen")
 
+            if self.use_reference_device:
+                # Plot for reference device
+                ref_mz_list = np.asarray(self.reference_tracker.mz_list)
+                ax2.plot(
+                    full_time[: len(ref_mz_list)],
+                    ref_mz_list,
+                    "-",
+                    color="crimson",
+                    linewidth=2,
+                )
+                ax2.plot(
+                    full_time[: len(ref_mz_list)][-1],
+                    ref_mz_list[-1],
+                    "o",
+                    color="crimson",
+                    linewidth=3,
+                )
+                ax2.set_xlabel("Time (ns)")
+                ax2.set_ylabel("Magnetization (mz)", color="crimson")
+                ax2.tick_params(axis="y", labelcolor="crimson")
+                ax2.set_title("Reference Device Magnetization", fontsize=16)
+                ax2.grid(True)
+
             plt.tight_layout()
 
             # Save plot to file and log to wandb
-            # generate uuiid
             plot_id = uuid.uuid4()
             plt.savefig(f"current_density_plot_{plot_id}.png")
             wandb.log(
@@ -619,13 +692,16 @@ class PerpSwitchingEnv(gym.Env):
             self.device_bounds["K"]["min"], self.device_bounds["K"]["max"]
         )
         self.device = create_n_layer_device(self.Ms, self.Ku)
+        if self.use_reference_device:
+            self.reference_device = create_n_layer_device(self.Ms, self.Ku)
+            self.reference_tracker.reset()
         self.K_vcma = self.Ku * (1 + self.V * DK)
 
         self.init_condition, self.target_condition = (
             self.conditions.randomize_start_target_conditions()
         )
         dev_condition_set: CVector = self.init_condition
-        self.device.setLayerMagnetisation(f"layer_0", dev_condition_set)
+        self.device.setLayerMagnetisation("layer_0", dev_condition_set)
 
         self.device.runSimulation(5e-9, self.int_time, self.int_time)
         obs, normed_obs = self.compute_observation(self.j, self.V, self.K_vcma)
