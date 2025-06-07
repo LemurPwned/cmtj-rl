@@ -1,4 +1,6 @@
 import argparse
+import signal
+import sys
 from multiprocessing import freeze_support
 
 import numpy as np
@@ -168,6 +170,23 @@ def run_experiment(args):
     env = create_env(config)
     run = init_wandb(args.group_name, args.exp_name, config)
     model = create_model(config["net"], env=env, run_id=run.id)
+
+    # Set up signal handler for graceful shutdown
+    def signal_handler(signum, frame):
+        print("\nReceived interrupt signal. Saving model before exit...")
+        try:
+            model.save(f"models/{run.id}_interrupted.model")
+            print(f"Model saved as models/{run.id}_interrupted.model")
+        except Exception as e:
+            print(f"Error saving model: {e}")
+        finally:
+            print("Exiting...")
+            run.finish()
+            sys.exit(0)
+
+    # Register the signal handler
+    signal.signal(signal.SIGINT, signal_handler)
+
     mean_reward, std_reward = evaluate_policy(
         model,
         model.get_env(),
@@ -190,64 +209,75 @@ def run_experiment(args):
         deterministic=True,
         render=True,
     )
-    model.learn(
-        int(float(config["runtime"]["num_episodes"])),
-        callback=[
-            eval_callback,
-            WandbCallback(
-                model_save_path=f"models/{run.id}",
-                verbose=2,
-            ),
-        ],
-        log_interval=eval_cfg["log_interval"],
-    )
-    print("DONE TRAINING")
-    _is_success_buffer = []
 
-    def _log_success_callback(locals_, globals_) -> None:
-        """
-        Callback passed to the  ``evaluate_policy`` function
-        in order to log the success rate (when applicable),
-        for instance when using HER.
+    try:
+        model.learn(
+            int(float(config["runtime"]["num_episodes"])),
+            callback=[
+                eval_callback,
+                WandbCallback(
+                    model_save_path=f"models/{run.id}",
+                    verbose=2,
+                ),
+            ],
+            log_interval=eval_cfg["log_interval"],
+        )
+        print("DONE TRAINING")
 
-        :param locals_:
-        :param globals_:
-        """
-        info = locals_["info"]
+        _is_success_buffer = []
 
-        if locals_["done"]:
-            maybe_is_success = info.get("is_success")
-            if maybe_is_success is not None:
-                _is_success_buffer.append(maybe_is_success)
+        def _log_success_callback(locals_, globals_) -> None:
+            """
+            Callback passed to the  ``evaluate_policy`` function
+            in order to log the success rate (when applicable),
+            for instance when using HER.
 
-    mean_reward, std_reward = evaluate_policy(
-        model,
-        env,
-        deterministic=True,
-        n_eval_episodes=eval_cfg["n_eval_episodes"],
-        callback=_log_success_callback,
-    )
-    print("-" * 30)
-    print("After Training")
-    print(f"Success Rate: {np.mean(_is_success_buffer)}")
-    print(f"mean_reward:{mean_reward:.2f} +/- {std_reward:.2f}")
-    model.save(f"models/{run.id}.model")
+            :param locals_:
+            :param globals_:
+            """
+            info = locals_["info"]
 
-    _is_success_buffer = []
-    loaded_model = model.load(f"models/{run.id}.model")
-    mean_reward, std_reward = evaluate_policy(
-        loaded_model,
-        env,
-        deterministic=True,
-        n_eval_episodes=eval_cfg["n_eval_episodes"],
-        callback=_log_success_callback,
-    )
+            if locals_["done"]:
+                maybe_is_success = info.get("is_success")
+                if maybe_is_success is not None:
+                    _is_success_buffer.append(maybe_is_success)
 
-    print("-" * 30)
-    print("After Training -- loaded")
-    print(f"Success Rate: {np.mean(_is_success_buffer)}")
-    print(f"mean_reward:{mean_reward:.2f} +/- {std_reward:.2f}")
-    run.finish()
+        mean_reward, std_reward = evaluate_policy(
+            model,
+            env,
+            deterministic=True,
+            n_eval_episodes=eval_cfg["n_eval_episodes"],
+            callback=_log_success_callback,
+        )
+        print("-" * 30)
+        print("After Training")
+        print(f"Success Rate: {np.mean(_is_success_buffer)}")
+        print(f"mean_reward:{mean_reward:.2f} +/- {std_reward:.2f}")
+        model.save(f"models/{run.id}.model")
+
+        _is_success_buffer = []
+        loaded_model = model.load(f"models/{run.id}.model")
+        mean_reward, std_reward = evaluate_policy(
+            loaded_model,
+            env,
+            deterministic=True,
+            n_eval_episodes=eval_cfg["n_eval_episodes"],
+            callback=_log_success_callback,
+        )
+
+        print("-" * 30)
+        print("After Training -- loaded")
+        print(f"Success Rate: {np.mean(_is_success_buffer)}")
+        print(f"mean_reward:{mean_reward:.2f} +/- {std_reward:.2f}")
+        run.finish()
+
+    except KeyboardInterrupt:
+        # This shouldn't be reached due to signal handler, but keeping as backup
+        print("\nTraining interrupted by user.")
+        model.save(f"models/{run.id}_interrupted.model")
+        print(f"Model saved as models/{run.id}_interrupted.model")
+        run.finish()
+        return
 
 
 if __name__ == "__main__":

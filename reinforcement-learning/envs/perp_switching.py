@@ -6,7 +6,6 @@ from typing import Literal
 import gym
 import numpy as np
 from cmtj import *
-from cmtj.utils import FieldScan, VectorObj
 
 import wandb
 
@@ -69,7 +68,7 @@ def create_n_layer_device(Ms: float, Ku: float):
     # pvector = CVector(1, 0, 0)
     pvector = CVector(0, 0, 1)
     li.setReferenceLayer(pvector)
-    li.setAnisotropyDriver(ScalarDriver.getConstantDriver(Ku))
+    li.setAnisotropyDriver(constantDriver(Ku))
     j1 = Junction([li])
     j1.runSimulation(30e-9, 1e-12, 1e-12)
     j1.clearLog()
@@ -85,14 +84,13 @@ def device_simulation(
 ):
     device.clearLog()
     device.setLayerCurrentDriver(
-        f"layer_0",
+        "layer_0",
         constantDriver(j_density),
     )
-    if k == 0:
-        device.setLayerAnisotropyDriver(
-            "all",
-            ScalarDriver.getConstantDriver(k),
-        )
+    device.setLayerAnisotropyDriver(
+        "all",
+        constantDriver(k),
+    )
     device.setLayerExternalFieldDriver(
         "all",
         AxialDriver(
@@ -174,6 +172,7 @@ class ObservationTrackerVector:
     my_list: list[float] = field(default_factory=list)
     mz_list: list[float] = field(default_factory=list)
     K_list: list[float] = field(default_factory=list)
+    V_list: list[float] = field(default_factory=list)
 
     def reset(self):
         self.prev_mx = 0
@@ -183,8 +182,9 @@ class ObservationTrackerVector:
         self.my_list = []
         self.mz_list = []
         self.K_list = []
+        self.V_list = []
 
-    def add_observation(self, mx: float, my: float, mz: float, K: float):
+    def add_observation(self, mx: float, my: float, mz: float, K: float, V: float):
         self.mx_list.append(mx)
         self.my_list.append(my)
         self.mz_list.append(mz)
@@ -195,6 +195,7 @@ class ObservationTrackerVector:
         self.prev_mx = mx
         self.prev_my = my
         self.prev_mz = mz
+        self.V_list.append(V)
         return derivative_mx, derivative_my, derivative_mz
 
 
@@ -268,9 +269,19 @@ class PerpSwitchingEnv(gym.Env):
         self.use_reference_device = True
         self.reference_device = None
         self.reference_tracker = ObservationTrackerVector()
+
+        self.mode = "test_period"
+        if self.mode == "plain":
+            self.step = self.step_plain
+        elif self.mode == "test_period":
+            self.step = self.step_test_period
+        else:
+            raise ValueError(f"Invalid mode: {self.mode}")
+
         wandb.init(
             project="Perpendicular Switching",
             name="perp_switching_experiment",
+            group=self.mode,
             config={
                 **self.reward_weights.__dict__,
                 "max_steps": self.max_steps,
@@ -279,6 +290,7 @@ class PerpSwitchingEnv(gym.Env):
                 "consecutive_success_threshold": self.consecutive_success_threshold,
                 "J_OFFSET": J_OFFSET,
                 "J_BOUND": J_BOUND,
+                "mode": self.mode,
             },
             save_code=True,
             # settings=wandb.Settings(code_dir=os.path.abspath(__file__))
@@ -304,14 +316,14 @@ class PerpSwitchingEnv(gym.Env):
             ref_log = device_simulation(
                 self.reference_device,
                 j_density,
-                0,
+                self.Ku,
                 self.per_sample_time,
                 self.int_time,
             )
             return base_log, ref_log
         return base_log
 
-    def step(self, action: np.ndarray):
+    def step_plain(self, action: np.ndarray):
         j_exponent, self.V = self.continuous2real(action)
 
         self.K_vcma = self.Ku * (1 + self.V * DK)
@@ -381,7 +393,7 @@ class PerpSwitchingEnv(gym.Env):
             + dmz_penalty
             + unnecessary_penalty
         )
-        done, truncated, terminal_reward = self.terminal_condition()
+        done, truncated, terminal_reward = self.terminal_condition_plain()
         reward += terminal_reward
         # if (
         #     self.energy_tracker.consecutive_target_reached
@@ -394,7 +406,7 @@ class PerpSwitchingEnv(gym.Env):
         #     truncated = True
         #     reward += -self.reward_weights.loss_reward
 
-        is_success = done and not truncated
+        self.is_success = done and not truncated
         reward = float(reward)
         ret_obs = {
             "observation": normed_obs,
@@ -414,8 +426,7 @@ class PerpSwitchingEnv(gym.Env):
             "dmz_penalty": dmz_penalty,
             "unnecessary_penalty": unnecessary_penalty,
         }
-        # print(f"reward: {reward_components}")
-        self.is_success = done and is_success
+
         extra_info = {
             "current_density": (
                 float(self.j[0])
@@ -446,13 +457,139 @@ class PerpSwitchingEnv(gym.Env):
             done,
             {
                 "TimeLimit.truncated": truncated,
-                "is_success": done and is_success,
+                "is_success": self.is_success,
                 "steps": self.energy_tracker.iterations,
                 **extra_info,
             },
         )
 
-    def terminal_condition(self):
+    def step_test_period(self, action: np.ndarray):
+        j_exponent, self.V = self.continuous2real(action)
+
+        self.K_vcma = self.Ku * (1 + self.V * DK)
+
+        self.j = np.power(10, np.abs(j_exponent) + J_OFFSET) * np.sign(j_exponent)
+
+        self.prev_exponent = j_exponent
+        self.prev_j = self.j
+        self.energy_tracker.add_amplitude(
+            self.j, self.energy_tracker.iterations * self.per_sample_time * 1e9
+        )
+        done, truncated = False, False
+        obs, normed_obs = self.compute_observation(self.j, self.V, self.K_vcma)
+        achieved = None
+        _, mx, my, mz, _, _, _, _, _, _ = obs
+        achieved = mz
+        energy_penalty = -self.reward_weights.energy_penalty * (
+            np.abs(j_exponent) + J_OFFSET * self.V**2
+        )
+        action_mag_punishment = (
+            3 * np.power(action, 2).sum() / self.action_space.shape[0]
+        )
+
+        done, truncated, terminal_reward, mz_final = self.terminal_condition_eval()
+        alignment_penalty = 0
+        if not done:
+            alignment_penalty = -self.reward_weights.alignment_penalty * (
+                abs(mz - self.target_condition.z) ** 2
+            )
+        reward = (
+            energy_penalty + action_mag_punishment + terminal_reward + alignment_penalty
+        )
+
+        self.is_success = done and not truncated
+        reward = float(reward)
+        ret_obs = {
+            "observation": normed_obs,
+            "achieved_goal": achieved,
+            "desired_goal": self.target_condition.z,
+        }
+        reward_components = {
+            "terminal_reward": terminal_reward,
+            "action_mag_punishment": action_mag_punishment,
+            "energy_penalty": energy_penalty,
+            "alignment_penalty": alignment_penalty,
+        }
+        extra_info = {
+            "current_density": (
+                float(self.j[0])
+                if isinstance(self.j, (np.ndarray, list))
+                else float(self.j)
+            ),
+            "abs(j)": (np.abs(self.j).squeeze()),
+            "abs(V)": (np.abs(self.V).squeeze()),
+            "K_vcma": self.K_vcma,
+            "mz_final": mz_final,
+            # "init_condition": self.init_condition.x,
+            # "target_condition": self.target_condition.x,
+            "target_diff": abs(achieved - self.target_condition.z),
+            **reward_components,
+        }
+        try:
+            wandb.log(extra_info)
+            self.render()
+        except:
+            ...
+        if self.use_reference_device:
+            # add reference mz to the extra_info
+            extra_info["ref_mz"] = self.reference_tracker.mz_list[-1]
+        extra_info["mz"] = mz
+        extra_info["j"] = self.j
+        extra_info["V"] = self.V
+        return (
+            ret_obs,
+            reward,
+            done,
+            {
+                "TimeLimit.truncated": truncated,
+                "is_success": self.is_success,
+                "steps": self.energy_tracker.iterations,
+                **extra_info,
+            },
+        )
+
+    def terminal_condition_eval(self):
+        """
+        This function relaxes the magnetisation with the 0 controls for a period of time
+        and checks if the magnetisation is close to the target.
+        No inputs are used, i.e. j = 0, V = 0
+        """
+        done, truncated = False, False
+        reward = 0
+        if self.energy_tracker.iterations < self.max_steps:
+            return False, False, 0, None
+        relax_time = 1.5e-9
+        log = device_simulation(
+            self.device,
+            0,
+            self.Ku,
+            per_sample_time=relax_time,  # relax for 5 ns
+            int_time=self.int_time,
+        )
+        if self.use_reference_device:
+            ref_log = device_simulation(
+                self.reference_device,
+                0,
+                self.Ku,
+                per_sample_time=relax_time,  # relax for 5 ns
+                int_time=self.int_time,
+            )
+            self.eval_log_reference = ref_log["layer_0_mz"]
+        self.eval_log = log["layer_0_mz"]
+        self.eval_log_time = np.asarray(log["time"]) * 1e9
+        mz_final = np.mean(self.eval_log[:-100])
+        # print(f"mz_final: {mz_final}")
+        self.success_threshold = 0.05
+        if np.abs(mz_final - self.target_condition.z) <= self.success_threshold:
+            done = True
+            reward = self.reward_weights.win_reward
+        else:
+            done = True
+            truncated = True
+            reward = -self.reward_weights.loss_reward
+        return done, truncated, reward, mz_final
+
+    def terminal_condition_plain(self):
         # look back at the last k steps and check if the target is reached
         self.success_threshold = 0.05
         if self.energy_tracker.iterations < self.max_steps:
@@ -497,7 +634,7 @@ class PerpSwitchingEnv(gym.Env):
             np.asarray(my)[-last_n:].mean(),
             np.asarray(mz)[-last_n:].mean(),
         )
-        dmx, dmy, dmz = self.observation_tracker.add_observation(mx, my, mz, k)
+        dmx, dmy, dmz = self.observation_tracker.add_observation(mx, my, mz, k, v)
         obs = [self.target_condition.z, mx, my, mz, dmx, dmy, dmz, j, v, k]
         normed_obs = [
             normalise_observation_unit(
@@ -536,8 +673,7 @@ class PerpSwitchingEnv(gym.Env):
                 np.asarray(my)[-last_n:].mean(),
                 np.asarray(mz)[-last_n:].mean(),
             )
-            self.reference_tracker.add_observation(mx, my, mz, 0)
-            return self.get_observations(log, j, v, k)
+            self.reference_tracker.add_observation(mx, my, mz, self.Ku, 0)
         else:
             log = self.run_simulation(j, k)
         return self.get_observations(log, j, v, k)
@@ -596,16 +732,24 @@ class PerpSwitchingEnv(gym.Env):
             )
             ax_tw = ax.twinx()
 
-            mz_list = np.asarray(self.observation_tracker.mz_list)
+            mz_list = (
+                self.observation_tracker.mz_list.copy()
+            )  # Make a copy to avoid modifying original
+            tm = full_time[: len(mz_list)].tolist()  # Convert to list for extending
+            if self.mode == "test_period" and hasattr(self, "eval_log"):
+                mz_list.extend(self.eval_log)
+                eval_log_corrected = self.eval_log_time + tm[-1]
+                tm.extend(eval_log_corrected.tolist())
+            mz_list = np.asarray(mz_list)  # Convert to numpy array after extending
             ax_tw.plot(
-                full_time[: len(mz_list)],
+                tm,
                 mz_list,
                 "-",
                 color="crimson",
                 linewidth=2,
             )
             ax_tw.plot(
-                full_time[: len(mz_list)][-1],
+                tm[-1],
                 mz_list[-1],
                 "o",
                 color="crimson",
@@ -614,34 +758,52 @@ class PerpSwitchingEnv(gym.Env):
             ax_tw.set_ylabel("Magnetization (mz)", color="crimson")
             ax_tw.tick_params(axis="y", labelcolor="crimson")
 
-            # Add third axis for K values
+            # Add third axis for V values
+            ax_v = ax.twinx()
+            ax_v.spines["right"].set_position(("outward", 60))
+            v_list = np.asarray(self.observation_tracker.V_list)
+            ax_v.plot(
+                full_time[: len(v_list)],
+                v_list,
+                "-",
+                color="orange",
+                linewidth=2,
+            )
+            ax_v.set_ylabel("V value", color="orange")
+            ax_v.tick_params(axis="y", labelcolor="orange")
+            ax_v.set_ylim([-1.1, 1.1])
+
+            # Add fourth axis for K values
             ax_k = ax.twinx()
-            # Offset the right spine of ax_k
-            ax_k.spines["right"].set_position(("outward", 60))
+            # Offset the right spine of ax_k further out
+            ax_k.spines["right"].set_position(("outward", 120))
 
             k_list = np.asarray(self.observation_tracker.K_list)
             ax_k.plot(
                 full_time[: len(k_list)],
                 k_list,
                 "-",
-                color="forestgreen",
+                color="purple",
                 linewidth=2,
             )
-            ax_k.set_ylabel("K value (J/m³)", color="forestgreen")
-            ax_k.tick_params(axis="y", labelcolor="forestgreen")
+            ax_k.set_ylabel("K value (J/m³)", color="purple")
+            ax_k.tick_params(axis="y", labelcolor="purple")
 
             if self.use_reference_device:
                 # Plot for reference device
-                ref_mz_list = np.asarray(self.reference_tracker.mz_list)
+                ref_mz_list = self.reference_tracker.mz_list.copy()
+                ref_tm = full_time[: len(ref_mz_list)].tolist()
+                if self.mode == "test_period" and hasattr(self, "eval_log_reference"):
+                    ref_mz_list.extend(self.eval_log_reference)
+                    # we need to add the last ref_tm to the eval_log_time
+                    eval_log_corrected = self.eval_log_time + ref_tm[-1]
+                    ref_tm.extend(eval_log_corrected.tolist())
+                ref_mz_list = np.asarray(ref_mz_list)
+
+                # Use ref_tm here instead of tm
+                ax2.plot(ref_tm, ref_mz_list, "-", color="crimson", linewidth=2)
                 ax2.plot(
-                    full_time[: len(ref_mz_list)],
-                    ref_mz_list,
-                    "-",
-                    color="crimson",
-                    linewidth=2,
-                )
-                ax2.plot(
-                    full_time[: len(ref_mz_list)][-1],
+                    ref_tm[-1],
                     ref_mz_list[-1],
                     "o",
                     color="crimson",
@@ -652,6 +814,28 @@ class PerpSwitchingEnv(gym.Env):
                 ax2.tick_params(axis="y", labelcolor="crimson")
                 ax2.set_title("Reference Device Magnetization", fontsize=16)
                 ax2.grid(True)
+                ax2.set_ylim([-1.1, 1.1])
+
+            # Add vertical red line at max_steps (start of eval period)
+            eval_start_time = self.max_steps * self.per_sample_time * 1e9
+            ax.axvline(
+                x=eval_start_time,
+                color="red",
+                linestyle="-",
+                linewidth=1.5,
+                label="Eval start",
+            )
+            ax.legend()
+
+            if self.use_reference_device:
+                ax2.axvline(
+                    x=eval_start_time,
+                    color="red",
+                    linestyle="-",
+                    linewidth=1.5,
+                    label="Eval start",
+                )
+                ax2.legend()
 
             plt.tight_layout()
 
@@ -694,6 +878,7 @@ class PerpSwitchingEnv(gym.Env):
         self.device = create_n_layer_device(self.Ms, self.Ku)
         if self.use_reference_device:
             self.reference_device = create_n_layer_device(self.Ms, self.Ku)
+            self.reference_tracker = ObservationTrackerVector()
             self.reference_tracker.reset()
         self.K_vcma = self.Ku * (1 + self.V * DK)
 
@@ -702,8 +887,13 @@ class PerpSwitchingEnv(gym.Env):
         )
         dev_condition_set: CVector = self.init_condition
         self.device.setLayerMagnetisation("layer_0", dev_condition_set)
-
         self.device.runSimulation(5e-9, self.int_time, self.int_time)
+
+        if self.use_reference_device:
+            # repeat the same initial condition for the reference device
+            self.reference_device.setLayerMagnetisation("layer_0", dev_condition_set)
+            self.reference_device.runSimulation(5e-9, self.int_time, self.int_time)
+
         obs, normed_obs = self.compute_observation(self.j, self.V, self.K_vcma)
         achieved = None
 
