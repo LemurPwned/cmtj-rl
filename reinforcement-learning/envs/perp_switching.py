@@ -219,7 +219,9 @@ class PerpSwitchingEnv(gym.Env):
         per_sample_time: float,
         int_time: float = 1e-13,
         consecutive_success_threshold: int = 35,
+        include_vcma: bool = True,
     ):
+        self.include_vcma = include_vcma
         self.reward_weights = RewardWeights()
         self.consecutive_success_threshold = consecutive_success_threshold
         self.max_steps = max_steps
