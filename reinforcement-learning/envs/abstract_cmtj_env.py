@@ -115,6 +115,8 @@ class AbstractEnv(gym.Env):
     def set_controls(self, current_control_params):
         raise NotImplementedError
 
+    def render(self, mode="human"): ...
+
     def step(self, action):
         self.counter += 1
         action_derivatives = self.continuous_action(action)

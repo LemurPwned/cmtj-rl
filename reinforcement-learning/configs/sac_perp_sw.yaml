@@ -20,11 +20,11 @@ env:
 evaluation:
   eval_freq: 500
   log_interval: 100
-  n_eval_episodes: 30
+  n_eval_episodes: 50
   eval_log_path: eval_logs
   eval_log_freq: 1000
 
 runtime:
   num_cpu: 1
   gradient_steps: -1
-  num_episodes: 6e5
+  num_timestamps: 6e3

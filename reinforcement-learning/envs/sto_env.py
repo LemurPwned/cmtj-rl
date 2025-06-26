@@ -1,4 +1,5 @@
-from typing import Any
+from dataclasses import dataclass
+from typing import Any, Literal
 
 import numpy as np
 from cmtj import *
@@ -22,8 +23,37 @@ See if
 """
 
 
-class STOEnv(AbstractEnv):
+@dataclass
+class QFactorRewardWeight:
+    qfactor_scale: float = 1e6  # if enabled
+    punish_reward: float = 1  # is subtracted
+    low_frequency_punishment: float = -10
+    synch_reward: float = 100
+    timeout_punishment: float = -200
+    action_der_ratio: float = 1
 
+
+@dataclass
+class SynchOnlyRewardWeight:
+    qfactor_scale: float = 0  # if enabled
+    punish_reward: float = 0  # is subtracted
+    low_frequency_punishment: float = -10
+    synch_reward: float = 100
+    timeout_punishment: float = -200
+    action_der_ratio: float = 0
+
+
+@dataclass
+class ShapedRewardWeight:
+    qfactor_scale: float = 0  # if enabled
+    punish_reward: float = 1  # is subtracted
+    low_frequency_punishment: float = -10
+    synch_reward: float = 100
+    timeout_punishment: float = -200
+    action_der_ratio: float = 10
+
+
+class STOEnv(AbstractEnv):
     def __init__(
         self,
         max_steps: int,
@@ -35,7 +65,7 @@ class STOEnv(AbstractEnv):
         delay_time: float,
         fdiff_eps: float = 0.1,
         ratio: float = 0.2,
-        shape_reward: bool = True,
+        reward_type: Literal["synch", "shaped", "qfactor"] = "synch",
         max_frequency: float = 40e9,
         verbose_return: bool = False,
     ) -> None:
@@ -53,22 +83,26 @@ class STOEnv(AbstractEnv):
         self.max_frequency = max_frequency
 
         # reward parameters
-        self.finish_reward = 100
-        self.punish_reward = 1
         self.prev_shaping = None
         self.prev_fdiff = None
-
-        self.LOW_FREQUENCY_PUNISHMENT = -10 * self.punish_reward
-        self.TIMEOUT_PUNISHMENT = -2 * self.finish_reward
-        self.SYNCH_REWARD = self.finish_reward
-        self.qfactor_scale = 0
-        self.shape_reward = shape_reward
+        if reward_type in ("shaped", "qfactor"):
+            self.shape_reward = True
+        else:
+            self.shape_reward = False
         self.target_norm_fn = np.abs
         self.verbose_return = verbose_return
         self.hidden_state = {
             "f1": 0,
         }
         self.DONE_SIGNAL = False
+        if reward_type == "synch":
+            self.reward_weights = SynchOnlyRewardWeight()
+        elif reward_type == "shaped":
+            self.reward_weights = ShapedRewardWeight()
+        elif reward_type == "qfactor":
+            self.reward_weights = QFactorRewardWeight()
+        else:
+            raise NotImplementedError(f"Reward type {reward_type} not implemented")
 
     def sample_device_params(self) -> dict[str, float]:
         return {
@@ -78,9 +112,9 @@ class STOEnv(AbstractEnv):
 
     def _get_system_state(self, reward):
         done, truncated = False, False
-        if (reward == self.SYNCH_REWARD) or self.DONE_SIGNAL:
+        if (reward == self.reward_weights.synch_reward) or self.DONE_SIGNAL:
             done = True
-        elif reward == self.TIMEOUT_PUNISHMENT:
+        elif reward == self.reward_weights.timeout_punishment:
             truncated = True
             done = True
         return done, truncated
@@ -112,31 +146,37 @@ class STOEnv(AbstractEnv):
             N = len(achieved_goal)
         action_der = action - action_prev
         action_der_mag_punishment = np.power(action_der, 2).sum(axis=1)
-        reward_vec = np.zeros(N, dtype=np.float32) - action_der_mag_punishment
+        reward_vec = (
+            np.zeros(N, dtype=np.float32)
+            - self.reward_weights.action_der_ratio * action_der_mag_punishment
+        )
         indx_synch = np.argwhere(abs_dif <= self.fdiff_eps).ravel()
         indx_timeout = np.argwhere(step >= self.max_steps).ravel()
         indx_low_freq = np.argwhere(agoal < self.fdiff_eps).ravel()
-        reward_vec[indx_synch] = self.SYNCH_REWARD
-        reward_vec[indx_timeout] = self.TIMEOUT_PUNISHMENT
-        reward_vec[indx_low_freq] = self.LOW_FREQUENCY_PUNISHMENT
+        reward_vec[indx_synch] = self.reward_weights.synch_reward
+        reward_vec[indx_timeout] = self.reward_weights.timeout_punishment
+        reward_vec[indx_low_freq] = self.reward_weights.low_frequency_punishment
         remaining_indx = np.setdiff1d(
             np.arange(N), np.concatenate([indx_synch, indx_low_freq, indx_timeout])
         )
         d = self.target_norm_fn(agoal - dgoal)
         if indx_synch.size > 0:
-            reward_vec[indx_synch] += self.qfactor_scale * qfactor[indx_synch]
+            reward_vec[indx_synch] += (
+                self.reward_weights.qfactor_scale * qfactor[indx_synch]
+            )
             # todo fix later for batching
             self.DONE_SIGNAL = True
         if isinstance(d, float):
             d = np.asarray([d])
         else:
             d = d.ravel()
-        if not self.shape_reward:
-            reward_vec[remaining_indx] -= self.punish_reward * np.ones_like(
-                remaining_indx
-            )
-        else:
+
+        if self.shape_reward:
             reward_vec[remaining_indx] -= d[remaining_indx]
+        else:
+            reward_vec[
+                remaining_indx
+            ] -= self.reward_weights.punish_reward * np.ones_like(remaining_indx)
 
         if isinstance(achieved_goal, float):
             return reward_vec[0]
@@ -222,7 +262,7 @@ class STOEnv(AbstractEnv):
     def set_controls(self, current_control_params):
         self.device.setLayerCurrentDriver(
             "all",
-            ScalarDriver.getConstantDriver(
+            constantDriver(
                 -current_control_params["current_density"],
             ),
         )
@@ -234,8 +274,8 @@ class STOEnv(AbstractEnv):
         self.device.setLayerExternalFieldDriver(
             "all",
             AxialDriver(
-                ScalarDriver.getConstantDriver(H.x),
-                ScalarDriver.getConstantDriver(H.y),
-                ScalarDriver.getConstantDriver(H.z),
+                constantDriver(H.x),
+                constantDriver(H.y),
+                constantDriver(H.z),
             ),
         )

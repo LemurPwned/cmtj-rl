@@ -56,7 +56,7 @@ def create_n_layer_device(Ms: float, Ku: float):
         mag=CVector(0.1, 0.1, 1.0),
         anis=Kdir,
         Ms=Ms,
-        thickness=1.0e-9 + np.random.uniform(0, 0.5) * 1e-9,
+        thickness=1.0e-9 + np.random.uniform(0, 0.8) * 1e-9,
         cellSurface=surf,
         demagTensor=demag,
         damping=damping,
@@ -282,8 +282,8 @@ class PerpSwitchingEnv(gym.Env):
 
         wandb.init(
             project="Perpendicular Switching",
-            name="perp_switching_experiment",
-            group=self.mode,
+            name="STT Switching (old)",
+            group="STT test runs",
             config={
                 **self.reward_weights.__dict__,
                 "max_steps": self.max_steps,
@@ -358,19 +358,9 @@ class PerpSwitchingEnv(gym.Env):
             * (np.abs(j_exponent) + J_OFFSET * self.V**2)
         )
 
-        # energy_penalty = -self.reward_weights.energy_penalty * np.log10(
-        #     abs(self.j) + 1e-16
-        # )
-        # energy_penalty = -self.reward_weights.energy_penalty * np.exp(
-        #     np.abs(j_exponent / self.control_bounds["j"]["max"])
-        # )
-        # dj_penalty = -self.reward_weights.dj_penalty * (der_exponent) ** 2
         action_mag_punishment = (
             3 * np.power(action, 2).sum() / self.action_space.shape[0]
         )
-        # dj_penalty = (
-        #     -self.reward_weights.dj_penalty * (abs(der_j)) if abs(der_j) > 0 else 0
-        # )
         max_j_margin_penalty = self.reward_weights.max_j_margin_penalty * np.log10(
             1 - (abs(j_exponent) / self.control_bounds["j"]["max"]) + 1e-13
         )
@@ -397,16 +387,6 @@ class PerpSwitchingEnv(gym.Env):
         )
         done, truncated, terminal_reward = self.terminal_condition_plain()
         reward += terminal_reward
-        # if (
-        #     self.energy_tracker.consecutive_target_reached
-        #     >= self.consecutive_success_threshold
-        # ):
-        #     done = True
-        #     reward += self.reward_weights.win_reward
-        # elif self.energy_tracker.iterations > self.max_steps:
-        #     done = True
-        #     truncated = True
-        #     reward += -self.reward_weights.loss_reward
 
         self.is_success = done and not truncated
         reward = float(reward)
@@ -614,13 +594,6 @@ class PerpSwitchingEnv(gym.Env):
             done = True
             truncated = True
             reward = -self.reward_weights.loss_reward
-
-        # look also at the last k steps and see if the current density is 0
-        punish_non_zero_current = np.power(
-            np.abs(np.asarray(self.energy_tracker.amplitudes)[-k:]), 0.1
-        )
-        # reward -= 1e-4 * punish_non_zero_current.sum()
-        # print(f"done computing terminal: {is_target_reached}")
         return done, truncated, reward
 
     def seed(self, seed=None):
@@ -905,9 +878,5 @@ class PerpSwitchingEnv(gym.Env):
         return {
             "observation": normed_obs,
             "achieved_goal": achieved,
-            "desired_goal": (
-                self.target_condition.z
-                if self.conditions.mode == "vector"
-                else self.target_condition
-            ),
+            "desired_goal": self.target_condition.z,
         }

@@ -31,7 +31,7 @@ Ku1_range = np.concatenate(
 
 Ku1_range_sto = np.linspace(0.3e6, 0.5e6, 2 * N)
 Ms1_range_sto = (0.9, 1.2)
-np.random.seed(42)
+# np.random.seed(42)
 
 
 def sample_viable_single_params():

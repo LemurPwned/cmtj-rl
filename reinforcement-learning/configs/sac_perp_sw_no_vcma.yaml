@@ -27,4 +27,4 @@ evaluation:
 runtime:
   num_cpu: 1
   gradient_steps: -1
-  num_episodes: 6e5
+  num_timestamps: 6e5

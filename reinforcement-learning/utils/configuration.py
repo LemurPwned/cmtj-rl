@@ -1,16 +1,25 @@
 from envs.auto_callibrate_sensor_env import CallibrationEnv
 from envs.cims_env import CIMSEnv
-from envs.forced_oscillator import ForcedOscillatorEnv
 from envs.muiltibit import Multibit
 from envs.perp_switching import PerpSwitchingEnv
 from envs.perp_switching_no_vmca import PerpSwitchingNoVCMAEnv
-from envs.qfactor_env import QfactorEnv
+from envs.perp_switching_SOT import PerpSwitchingSOTEnv
 from envs.sensor_env import SensorEnv
 from envs.sensor_toy import ToySensorEnv
 from envs.single_oscillator import SingleOscillatorEnv
 from envs.sto_env import STOEnv
 from envs.toy_env import ToyEnv
 from envs.trajectory_env import TrajectoryEnv
+
+
+def configure_sot_switching_env(env_config: dict):
+    init_config = {
+        "max_steps": 30,
+        "per_sample_time": 0.1e-9,
+        "int_time": 1e-13,
+        "use_vcma": False,
+    }
+    return (PerpSwitchingSOTEnv, init_config | env_config)
 
 
 def configure_perp_switching_env_no_vcma(env_config: dict):
@@ -49,16 +58,6 @@ def configure_calibration_env(env_config: dict):
         "sample_time": 5e-9,
     }
     return (CallibrationEnv, init_config | env_config)
-
-
-def configure_qfactor_env(env_config: dict):
-    init_config = {
-        "max_steps": 30,
-        "int_time": 1e-12,
-        "sim_time": 10e-9,
-        "sample_time": 5e-9,
-    }
-    return (QfactorEnv, init_config | env_config)
 
 
 def configure_sto_env(env_config: dict):
@@ -223,50 +222,3 @@ def configure_single_env(env_config: dict):
         "target_bounds": target_bounds,
     }
     return SingleOscillatorEnv, init_config | env_config
-
-
-def configure_forced_env(env_config: dict):
-    MAX_F = 60e9
-    target_bounds = {
-        "min": 3e9,
-        "max": 12e9,
-    }
-    # control bounds
-    control_bounds = {
-        "current_density": {
-            "min": 1e10,
-            "max": 6e10,
-        },
-        "field_magnitude": {
-            "min": 5e3,
-            "max": 850e3,
-        },
-        "theta": {
-            "min": 5,
-            "max": 90,
-        },
-        "phi": {
-            "min": 0,
-            "max": 45,
-        },
-    }
-
-    # observation bounds
-    observation_bounds = {
-        **control_bounds,
-        "fsync": {
-            "min": 0,
-            "max": MAX_F,
-        },
-        "approx_q": {
-            "min": 0,
-            "max": 100,
-        },
-    }
-    init_config = {
-        "max_frequency": MAX_F,
-        "control_bounds": control_bounds,
-        "observation_bounds": observation_bounds,
-        "target_bounds": target_bounds,
-    }
-    return ForcedOscillatorEnv, init_config | env_config
