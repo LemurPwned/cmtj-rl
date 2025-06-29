@@ -15,12 +15,12 @@ net:
 env:
   int_time: 1e-13
   max_steps: 300
-  per_sample_time: 5.0e-12 # 150 steps --> 1e-11 for 150 and 1e-14 --> 1.5ns
+  per_sample_time: 2.0e-12 # 150 steps --> 1e-11 for 150 and 1e-14 --> 1.5ns
   # per_sample_time: 1.0e-12 # 50 steps --> 1e-13 for 50 and 1e-14 --> 1.5ns
   type: sot_switching
   use_vcma: True
   device_type: SOT
-  run_mode: shortened
+  run_mode: full
   j_log10_offset: 11
   j_log10_max: 13.8
   parameter_dispersion_percentage: 0.1
@@ -33,11 +33,11 @@ env:
 #   per_sample_time: 1.0e-12 # 150 steps --> 1e-11 for 150 and 1e-14 --> 1.5ns
 #   # per_sample_time: 1.0e-12 # 50 steps --> 1e-13 for 50 and 1e-14 --> 1.5ns
 #   type: sot_switching
-#   use_vcma: False
+#   use_vcma: True
 #   device_type: STT
-#   run_mode: shortened
+#   run_mode: full
 #   j_log10_offset: 11
-#   j_log10_max: 13.8
+#   j_log10_max: 12.8
 #   parameter_dispersion_percentage: 0.1
 #   use_small_obs_space: True
 
@@ -50,5 +50,5 @@ evaluation:
 runtime:
   num_cpu: 1
   gradient_steps: -1
-  num_timestamps: 1e5 # SOT
-  # num_timestamps: 1.5e4 # STT shortened
+  num_timestamps: 3e5 # SOT
+  # num_timestamps: 3e4 # STT shortened

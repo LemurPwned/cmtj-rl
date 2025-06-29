@@ -14,7 +14,7 @@ DISP = 0.1
 KPIV = 0.95e6
 MSPIV = 0.95
 SH_ANGLE = 0.35
-DK = 0.15
+DK = 0.25
 TFM_BOUND = {"min": 1e-9, "max": 1.5e-9}
 
 
@@ -146,9 +146,9 @@ def collect_n_successful_trajectories(model, env, n_trajectories=5, max_attempts
     # Try until we get N successful trajectories or hit max attempts
     while len(all_trajectories) < n_trajectories and attempts < max_attempts:
         attempts += 1
-        print(
-            f"Attempt {attempts}/{max_attempts}, found {len(all_trajectories)}/{n_trajectories} trajectories"
-        )
+        # print(
+        #     f"Attempt {attempts}/{max_attempts}, found {len(all_trajectories)}/{n_trajectories} trajectories"
+        # )
 
         # Data for this trajectory
         trajectory_data = defaultdict(list)
@@ -171,7 +171,6 @@ def collect_n_successful_trajectories(model, env, n_trajectories=5, max_attempts
 
             if done:
                 if info[0]["is_success"]:
-                    print("Success!")
                     # Add time steps
                     trajectory_data["time"] = (
                         np.arange(len(trajectory_data["j"]))
@@ -599,7 +598,7 @@ class PerpSwitchingSOTEnv(gym.Env):
             ref_log = self.device_simulation(
                 self.reference_device,
                 j_density,
-                self.Ku,
+                self.Ku,  # use non-vcma control
                 self.per_sample_time,
                 self.int_time,
             )
@@ -656,7 +655,7 @@ class PerpSwitchingSOTEnv(gym.Env):
 
         energy_penalty = -self.reward_weights.energy_penalty * np.abs(j_exponent) ** 2
         if self.use_vcma:
-            energy_penalty -= self.reward_weights.energy_penalty * 10 * abs(dV) ** 2
+            energy_penalty -= self.reward_weights.energy_penalty * (self.V**2)
 
         done, truncated, terminal_reward, mz_final = self.terminal_condition()
 
@@ -715,7 +714,9 @@ class PerpSwitchingSOTEnv(gym.Env):
 
         if self.use_vcma:
             extra_info["abs(V)"] = np.abs(self.V).squeeze()
+            extra_info["V"] = self.V.squeeze()
             extra_info["K_vcma"] = self.K_vcma
+            extra_info["dK"] = self.K_vcma - self.Ku
 
         if not self.dry:
             try:
@@ -815,7 +816,7 @@ class PerpSwitchingSOTEnv(gym.Env):
             log = self.device_simulation(
                 self.device,
                 0,
-                self.Ku,
+                self.Ku,  # non-vcma control
                 per_sample_time=relax_time,  # relax for 5 ns
                 int_time=self.int_time,
             )
@@ -1151,7 +1152,7 @@ class PerpSwitchingSOTEnv(gym.Env):
             self.reference_device.runSimulation(5e-9, self.int_time, self.int_time)
 
         obs, normed_obs = self.compute_observation(
-            self.j, j_exponent=self.j_log10_offset, v=self.V, k=self.Ku
+            self.j, j_exponent=self.j_log10_offset, v=self.V, k=self.K_vcma
         )
         achieved = None
 

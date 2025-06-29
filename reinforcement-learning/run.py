@@ -7,6 +7,7 @@ from multiprocessing import freeze_support
 
 import numpy as np
 import yaml
+from callbacks.trajectory_callback import SwitchingTrajectoryCollectionCallback
 from envs.perp_switching_SOT import collect_n_successful_trajectories, plot_trajectories
 from stable_baselines3 import DQN, PPO, SAC, TD3
 from stable_baselines3.common.callbacks import EvalCallback
@@ -113,6 +114,8 @@ def create_env(config: dict):
         env_cls, env_kwargs = configure_sot_switching_env(env_config)
     elif env_type == "perp_switching_no_vcma":
         env_cls, env_kwargs = configure_perp_switching_env_no_vcma(env_config)
+    elif env_type == "skyrmion_box":
+        env_cls, env_kwargs = configure_skyrmion_box_env(env_config)
     else:
         raise ValueError(f"Invalid environment type: {env_type}")
     for k in ("int_time", "sim_time", "delay_time", "per_sample_time"):
@@ -209,6 +212,15 @@ def run_experiment(args):
     if eval_cfg is None:
         raise ValueError("Evaluation config not found")
 
+    extra_callback = None
+    if config_save_cpy["env"]["type"] == "sot_switching":
+        extra_callback = SwitchingTrajectoryCollectionCallback(
+            run_id=run.id,
+            collect_freq=5 * eval_cfg["eval_freq"],
+            n_trajectories=100,
+            max_attempts=150,
+        )
+
     eval_callback = EvalCallback(
         eval_env,
         best_model_save_path=f"./logs/{run.id}/",
@@ -217,7 +229,9 @@ def run_experiment(args):
         eval_freq=eval_cfg["eval_freq"],
         deterministic=True,
         render=True,
+        callback_after_eval=extra_callback,
     )
+
     # Save the environment statistics (important for VecNormalize)
     os.makedirs(f"./logs/{run.id}", exist_ok=True)
     env.save(f"./logs/{run.id}/env.pkl")
@@ -225,6 +239,7 @@ def run_experiment(args):
     config_save_path = f"./logs/{run.id}/env_config.yaml"
     with open(config_save_path, "w") as f:
         yaml.dump(config_save_cpy, f)
+
     try:
         model = model.learn(
             int(float(config["runtime"]["num_timestamps"])),
