@@ -6,8 +6,8 @@ import gym
 import matplotlib.patches as patches
 import matplotlib.pyplot as plt
 import numpy as np
+from env_utils import normalise_observation_unit
 from matplotlib.animation import FuncAnimation
-from utils.env_utils import normalise_observation_unit
 
 import wandb
 
@@ -168,6 +168,7 @@ class SkyrmionBoxEnv(gym.Env):
         gyromagnetic_ratio: float = 1.76e11,  # rad/(s·T)
         saturation_magnetization: float = 1e6,  # A/m
         thickness: float = 1e-9,  # m
+        no_defects: int = 0,
         dry: bool = False,
     ):
         super().__init__()
@@ -178,7 +179,8 @@ class SkyrmionBoxEnv(gym.Env):
         self.max_steps = max_steps
         self.target_tolerance = target_tolerance
         self.dt = dt
-
+        self.no_defects = no_defects
+        self.defect_sites = []
         # Physical parameters
         self.Q = topological_charge  # Skyrmion topological charge
         self.alpha = gilbert_damping  # Gilbert damping parameter
@@ -304,6 +306,19 @@ class SkyrmionBoxEnv(gym.Env):
                 ]
             )
 
+        if self.no_defects > 0:
+            self.defect_sites = []
+            for _ in range(self.no_defects):
+                self.defect_sites.append(
+                    # MAG, X, Y, RADIUS
+                    (
+                        -self.np_random.uniform(0.1, 1) * 1e-1,
+                        self.np_random.uniform(margin, self.box_width - margin),
+                        self.np_random.uniform(margin, self.box_height - margin),
+                        self.np_random.uniform(0.3, 2),
+                    )
+                )
+
         # Initialize velocity and action
         self.velocity = np.zeros(2)
         self.current_action = np.zeros(2)
@@ -330,12 +345,32 @@ class SkyrmionBoxEnv(gym.Env):
         # G × v + α D · v + F = 0
         # Rearranging: v = (G × F - α D · F) / (G² + α² D²)
 
-        # Force from spin transfer torque: F = (ℏ θ_SH j) / (2e M_s t)
+        # Force from spin orbit torque: F = (ℏ θ_SH j) / (2e M_s t)
         F = (self.hbar * self.theta_SH * j) / (2 * self.e * self.M_s * self.t)
 
         # For 2D motion, G × v = G_mag * [-v_y, v_x] (assuming Q < 0)
         # D · v = v (assuming isotropic dissipation)
+        F_cons_vec = np.zeros(2)
+        for (
+            defect_mag,
+            defect_site_x,
+            defect_site_y,
+            defect_site_radius,
+        ) in self.defect_sites:
+            dUx = (defect_site_x - self.position[0]) / defect_site_radius
+            dUy = (defect_site_y - self.position[1]) / defect_site_radius
+            Udef = defect_mag * np.exp(
+                -(
+                    np.linalg.norm(
+                        self.position - np.asarray([defect_site_x, defect_site_y])
+                    )
+                    ** 2
+                    / (2 * defect_site_radius**2)
+                )
+            )
+            F_cons_vec -= np.asarray([dUx, dUy]) * Udef
 
+        F_tot = F + F_cons_vec
         # Solve the system:
         # -G_mag * v_y + α * v_x = F_x
         #  G_mag * v_x + α * v_y = F_y
@@ -350,7 +385,7 @@ class SkyrmionBoxEnv(gym.Env):
                 np.asarray([[self.alpha, self.G_mag], [-self.G_mag, self.alpha]])
                 / det_A
             )
-            self.velocity = A_inv @ F
+            self.velocity = A_inv @ F_tot
 
             # Add velocity limits to prevent numerical issues
             max_velocity = 1e6  # μm/s

@@ -1,9 +1,7 @@
-import threading
-import time
-
 import matplotlib.patches as patches
 import matplotlib.pyplot as plt
 import numpy as np
+from env_utils import unnormalise_observation
 from matplotlib.widgets import Button, TextBox
 from skyrmion_box_env import SkyrmionBoxEnv
 
@@ -23,6 +21,7 @@ class InteractiveSkyrmionGame:
                 "max_steps": 500,
                 "gilbert_damping": 0.1,
                 "spin_hall_angle": 0.15,
+                "no_defects": 3,  # Add some defects for visualization
                 "dry": True,
             }
 
@@ -31,12 +30,16 @@ class InteractiveSkyrmionGame:
 
         # Game state
         self.current_obs = None
+        self.current_obs_denorm = None  # Store denormalized observations
         self.game_active = False
         self.step_count = 0
 
         # User input values
         self.j_x = 0.0
         self.j_y = 0.0
+
+        # Defect visualization elements
+        self.defect_circles = []
 
         # Setup the interactive plot
         self.setup_plot()
@@ -79,6 +82,9 @@ class InteractiveSkyrmionGame:
             alpha=0.5,
         )
         self.ax_main.add_patch(self.target_circle)
+
+        # Initialize defect circles (will be updated in reset)
+        self.defect_circles = []
 
         # Trajectory line
         (self.trajectory_line,) = self.ax_main.plot(
@@ -171,6 +177,10 @@ class InteractiveSkyrmionGame:
     def reset_game(self, event):
         """Reset the game to initial state."""
         self.current_obs = self.env.reset()
+        # Denormalize the observation for display
+        self.current_obs_denorm = unnormalise_observation(
+            self.current_obs, self.env.observation_bounds
+        )
         self.step_count = 0
         self.game_active = True
 
@@ -180,9 +190,53 @@ class InteractiveSkyrmionGame:
         self.textbox_jx.set_val("0.0")
         self.textbox_jy.set_val("0.0")
 
+        # Update defect visualization
+        self.update_defects()
+
         # Update display
         self.update_display()
         self.update_status("Game reset! Click 'Start Game' to begin")
+
+    def update_defects(self):
+        """Update defect visualization based on current environment state."""
+        # Remove existing defect circles
+        for circle in self.defect_circles:
+            circle.remove()
+        self.defect_circles = []
+
+        # Add new defect circles
+        if hasattr(self.env, "defect_sites") and self.env.defect_sites:
+            for defect in self.env.defect_sites:
+                magnitude, x, y, radius = defect
+
+                # Scale the visual radius for better visibility
+                visual_radius = (
+                    abs(radius) * 1e10
+                )  # Convert from very small to visible scale
+                visual_radius = max(
+                    0.1, min(0.3, visual_radius)
+                )  # Clamp between 0.1 and 0.3
+
+                # Color based on magnitude - attractive (blue) vs repulsive (orange)
+                if magnitude > 0:
+                    color = "orange"
+                    alpha = 0.6
+                    edge_color = "darkorange"
+                else:
+                    color = "lightblue"
+                    alpha = 0.6
+                    edge_color = "darkblue"
+
+                defect_circle = patches.Circle(
+                    (x, y),
+                    visual_radius,
+                    linewidth=1,
+                    edgecolor=edge_color,
+                    facecolor=color,
+                    alpha=alpha,
+                )
+                self.ax_main.add_patch(defect_circle)
+                self.defect_circles.append(defect_circle)
 
     def take_step(self, event):
         """Take one step in the environment with current user input."""
@@ -196,6 +250,10 @@ class InteractiveSkyrmionGame:
         # Take step in environment
         obs, reward, terminated, info = self.env.step(action)
         self.current_obs = obs
+        # Denormalize the observation for display
+        self.current_obs_denorm = unnormalise_observation(
+            obs, self.env.observation_bounds
+        )
         self.step_count += 1
 
         # Update display
@@ -220,13 +278,14 @@ class InteractiveSkyrmionGame:
 
     def update_display(self):
         """Update the visual display with current state."""
-        if self.current_obs is None:
+        if self.current_obs_denorm is None:
             return
 
-        # Extract position and target from observation
-        pos_x, pos_y = self.current_obs[0], self.current_obs[1]
-        target_x, target_y = self.current_obs[2], self.current_obs[3]
-        vel_x, vel_y = self.current_obs[6], self.current_obs[7]
+        # Extract position and target from denormalized observation
+        # Order: [x, y, target_x, target_y, box_width, box_height, v_x, v_y, j_x, j_y]
+        pos_x, pos_y = self.current_obs_denorm[0], self.current_obs_denorm[1]
+        target_x, target_y = self.current_obs_denorm[2], self.current_obs_denorm[3]
+        vel_x, vel_y = self.current_obs_denorm[6], self.current_obs_denorm[7]
 
         # Update skyrmion position
         self.skyrmion_circle.center = (pos_x, pos_y)
@@ -242,20 +301,24 @@ class InteractiveSkyrmionGame:
 
         # Update velocity arrow
         if np.linalg.norm([vel_x, vel_y]) > 1e-6:
-            # Scale velocity for visualization
-            scale = 0.5
+            # Scale velocity for visualization (velocity is in μm/s, scale it down)
+            scale = 1e-5  # Adjust this scale factor as needed for visibility
             self.velocity_arrow.set_position((pos_x, pos_y))
             self.velocity_arrow.xy = (pos_x + vel_x * scale, pos_y + vel_y * scale)
         else:
             self.velocity_arrow.set_position((pos_x, pos_y))
             self.velocity_arrow.xy = (pos_x, pos_y)
 
-        # Update info panel
+        # Update info panel with defect information
+        defect_info = ""
+        if hasattr(self.env, "defect_sites") and self.env.defect_sites:
+            defect_info = f"\nDefects: {len(self.env.defect_sites)}"
+
         info_text = f"""Position: ({pos_x:.2f}, {pos_y:.2f}) μm
 Target: ({target_x:.2f}, {target_y:.2f}) μm
 Velocity: ({vel_x:.1f}, {vel_y:.1f}) μm/s
 Current: ({self.j_x:.2f}, {self.j_y:.2f})
-Steps: {self.step_count}/{self.env.max_steps}"""
+Steps: {self.step_count}/{self.env.max_steps}{defect_info}"""
 
         self.info_text.set_text(info_text)
 
@@ -288,6 +351,7 @@ def main():
     print("- The skyrmion follows Thiele's equation of motion")
     print("- Current creates forces that move the skyrmion")
     print("- Gyrovector causes the skyrmion to move perpendicular to applied force")
+    print("- Orange circles: repulsive defects, Blue circles: attractive defects")
     print("- Try different current combinations to understand the physics!")
 
     # Environment parameters - you can modify these
@@ -298,7 +362,8 @@ def main():
         "target_tolerance": 0.3,
         "gilbert_damping": 0.1,
         "spin_hall_angle": 0.15,
-        "dt": 1e-12,
+        "no_defects": 3,  # Add defects to make the game more interesting
+        "dt": 1e-5,
         "dry": True,  # Don't log to wandb for interactive game
     }
 

@@ -16,6 +16,18 @@ def normalise_observation_unit(
     return unit
 
 
+def unnormalise_observation(
+    observation: np.ndarray, observation_bounds: dict[str, dict[str, float]]
+) -> np.ndarray:
+    # assert isinstance(observation_bounds, OrderedDict)
+    unnormalised_observation = np.zeros_like(observation)
+    for i, k in enumerate(observation_bounds):
+        unnormalised_observation[i] = min_max_unnormalise(
+            observation[i], observation_bounds[k]["min"], observation_bounds[k]["max"]
+        )
+    return unnormalised_observation
+
+
 def create_bins(params: dict) -> dict:
     for k, v in params.items():
         params[k]["bins"] = np.linspace(v["min"], v["max"], v["disc"], endpoint=True)
@@ -77,18 +89,6 @@ def normalise_observation(
             observation[i], observation_bounds[k]["min"], observation_bounds[k]["max"]
         )
     return normalised_observation
-
-
-def unnormalise_observation(
-    observation: np.ndarray, observation_bounds: dict[str, dict[str, float]]
-) -> np.ndarray:
-    # assert isinstance(observation_bounds, OrderedDict)
-    unnormalised_observation = np.zeros_like(observation)
-    for i, k in enumerate(observation_bounds):
-        unnormalised_observation[i] = min_max_unnormalise(
-            observation[i], observation_bounds[k]["min"], observation_bounds[k]["max"]
-        )
-    return unnormalised_observation
 
 
 def normalise_action(
