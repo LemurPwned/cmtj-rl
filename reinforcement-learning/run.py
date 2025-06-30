@@ -6,7 +6,9 @@ import sys
 from multiprocessing import freeze_support
 
 import numpy as np
+import utils.configuration as configuration
 import yaml
+from callbacks.skyrmion_callback import SkyrmionTrajectoryCollectionCallback
 from callbacks.trajectory_callback import SwitchingTrajectoryCollectionCallback
 from envs.perp_switching_SOT import collect_n_successful_trajectories, plot_trajectories
 from stable_baselines3 import DQN, PPO, SAC, TD3
@@ -15,7 +17,6 @@ from stable_baselines3.common.env_util import make_vec_env
 from stable_baselines3.common.evaluation import evaluate_policy
 from stable_baselines3.common.vec_env import VecMonitor, VecNormalize
 from tqdm import tqdm
-from utils.configuration import *
 from wandb.integration.sb3 import WandbCallback
 
 import wandb
@@ -91,31 +92,33 @@ def create_env(config: dict):
     env_config = config["env"]
     env_type = env_config.pop("type")
     if env_type == "toy":
-        env_cls, env_kwargs = configure_toy_env(env_config)
+        env_cls, env_kwargs = configuration.configure_toy_env(env_config)
     elif env_type == "sto":
-        env_cls, env_kwargs = configure_sto_env(env_config)
+        env_cls, env_kwargs = configuration.configure_sto_env(env_config)
     elif env_type == "single":
-        env_cls, env_kwargs = configure_single_env(env_config)
+        env_cls, env_kwargs = configuration.configure_single_env(env_config)
     elif env_type == "sensortoy":
-        env_cls, env_kwargs = configure_sensor_toy_env(env_config)
+        env_cls, env_kwargs = configuration.configure_sensor_toy_env(env_config)
     elif env_type == "sensor":
-        env_cls, env_kwargs = configure_sensor_env(env_config)
+        env_cls, env_kwargs = configuration.configure_sensor_env(env_config)
     elif env_type == "cims":
-        env_cls, env_kwargs = configure_cims_env(env_config)
+        env_cls, env_kwargs = configuration.configure_cims_env(env_config)
     elif env_type == "message":
-        env_cls, env_kwargs = configure_message_env(env_config)
+        env_cls, env_kwargs = configuration.configure_message_env(env_config)
     elif env_type == "calibration":
-        env_cls, env_kwargs = configure_calibration_env(env_config)
+        env_cls, env_kwargs = configuration.configure_calibration_env(env_config)
     elif env_type == "trajectory":
-        env_cls, env_kwargs = configure_trajectory_env(env_config)
+        env_cls, env_kwargs = configuration.configure_trajectory_env(env_config)
     elif env_type == "perp_switching":
-        env_cls, env_kwargs = configure_perp_switching_env(env_config)
+        env_cls, env_kwargs = configuration.configure_perp_switching_env(env_config)
     elif env_type == "sot_switching":
-        env_cls, env_kwargs = configure_sot_switching_env(env_config)
+        env_cls, env_kwargs = configuration.configure_sot_switching_env(env_config)
     elif env_type == "perp_switching_no_vcma":
-        env_cls, env_kwargs = configure_perp_switching_env_no_vcma(env_config)
+        env_cls, env_kwargs = configuration.configure_perp_switching_env_no_vcma(
+            env_config
+        )
     elif env_type == "skyrmion_box":
-        env_cls, env_kwargs = configure_skyrmion_box_env(env_config)
+        env_cls, env_kwargs = configuration.configure_skyrmion_box_env(env_config)
     else:
         raise ValueError(f"Invalid environment type: {env_type}")
     for k in ("int_time", "sim_time", "delay_time", "per_sample_time"):
@@ -220,6 +223,12 @@ def run_experiment(args):
             n_trajectories=100,
             max_attempts=150,
         )
+    elif config_save_cpy["env"]["type"] == "skyrmion_box":
+        extra_callback = SkyrmionTrajectoryCollectionCallback(
+            run_id=run.id,
+            collect_freq=eval_cfg["eval_freq"],
+            n_trajectories=3,
+        )
 
     eval_callback = EvalCallback(
         eval_env,
@@ -228,7 +237,7 @@ def run_experiment(args):
         n_eval_episodes=eval_cfg["n_eval_episodes"],
         eval_freq=eval_cfg["eval_freq"],
         deterministic=True,
-        render=True,
+        render=eval_cfg.get("render", True),
         callback_after_eval=extra_callback,
     )
 

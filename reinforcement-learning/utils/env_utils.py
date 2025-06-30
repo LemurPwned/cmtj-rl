@@ -1,6 +1,21 @@
 import numpy as np
 
 
+def normalise_observation_unit(
+    unit: float, key: str, observation_bounds: dict[str, dict[str, float]]
+):
+    # clip the unit to be between the bounds
+    bounds = observation_bounds[key]
+    unit = np.clip(
+        unit,
+        bounds["min"],
+        bounds["max"],
+    )
+    # normalise the unit to be between -1 and 1
+    unit = 2 * (unit - bounds["min"]) / (bounds["max"] - bounds["min"]) - 1.0
+    return unit
+
+
 def create_bins(params: dict) -> dict:
     for k, v in params.items():
         params[k]["bins"] = np.linspace(v["min"], v["max"], v["disc"], endpoint=True)

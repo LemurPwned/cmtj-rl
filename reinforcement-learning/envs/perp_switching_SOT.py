@@ -5,8 +5,9 @@ from typing import Literal
 
 import gym
 import numpy as np
-from cmtj import *
+from cmtj import AxialDriver, CVector, Junction, Layer, constantDriver
 from cmtj.utils import echarge, hbar
+from utils.env_utils import normalise_observation_unit
 
 import wandb
 
@@ -21,7 +22,7 @@ TFM_BOUND = {"min": 1e-9, "max": 1.5e-9}
 def plot_trajectories(trajectories, alpha=0.01):
     """Plot the successful trajectories on 2 or 3 separate plots with zoomed insets"""
     import matplotlib.pyplot as plt
-    import scienceplots
+    import scienceplots  # noqa: F401
 
     with plt.style.context(["science", "nature"]):
         # Check if voltage data is present in any trajectory
@@ -55,7 +56,7 @@ def plot_trajectories(trajectories, alpha=0.01):
         # Plot each type of data
         for col, config in enumerate(plot_configs):
             # Main plot
-            for i, traj in enumerate(trajectories):
+            for traj in trajectories:
                 color = "red" if traj["target"] == 1 else "blue"
 
                 if config["data_key"] == "mz":
@@ -185,21 +186,6 @@ def collect_n_successful_trajectories(model, env, n_trajectories=5, max_attempts
         f"Found {len(all_trajectories)} successful trajectories in {attempts} attempts"
     )
     return all_trajectories
-
-
-def normalise_observation_unit(
-    unit: float, key: str, observation_bounds: dict[str, dict[str, float]]
-):
-    # clip the unit to be between the bounds
-    bounds = observation_bounds[key]
-    unit = np.clip(
-        unit,
-        bounds["min"],
-        bounds["max"],
-    )
-    # normalise the unit to be between -1 and 1
-    unit = 2 * (unit - bounds["min"]) / (bounds["max"] - bounds["min"]) - 1.0
-    return unit
 
 
 def create_sot_device(Ms: float, Ku: float, tfm: float = 1e-9):

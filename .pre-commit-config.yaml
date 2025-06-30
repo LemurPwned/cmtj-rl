@@ -49,7 +49,7 @@ repos:
       - id: flake8
         name: flake8 (python)
         additional_dependencies: [flake8-bugbear]
-        args: ["--max-line-length", "120", "--ignore", "B006,B008"]
+        args: ["--max-line-length", "120", "--ignore", "B006,B008,W503"]
 
   - repo: https://github.com/asottile/pyupgrade
     rev: v3.15.0

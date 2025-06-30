@@ -1,15 +1,138 @@
 import os
 import uuid
-from typing import Any, Dict, Optional, Tuple
+from typing import Any
 
 import gym
 import matplotlib.patches as patches
 import matplotlib.pyplot as plt
 import numpy as np
-import pygame
 from matplotlib.animation import FuncAnimation
+from utils.env_utils import normalise_observation_unit
 
 import wandb
+
+
+def create_skyrmion_animation(
+    trajectory: list[np.ndarray],
+    target_position: np.ndarray,
+    target_tolerance: float,
+    box_width: float,
+    box_height: float,
+    terminal_reason: str = "",
+    save_path: str | None = None,
+    trace: bool = False,
+) -> FuncAnimation | None:
+    """
+    Create an animation of the skyrmion trajectory.
+
+    Args:
+        trajectory: List of position arrays [x, y] representing the skyrmion path
+        target_position: Target position [x, y]
+        target_tolerance: Tolerance radius for the target
+        box_width: Width of the simulation box
+        box_height: Height of the simulation box
+        terminal_reason: Reason for episode termination (for title)
+        save_path: Optional path to save the animation
+        trace: Whether to print debug information
+
+    Returns:
+        FuncAnimation object or None if creation fails
+    """
+    if len(trajectory) < 3 or terminal_reason == "":
+        if trace:
+            print(
+                f"Cannot create animation: [R:{terminal_reason}][T:{len(trajectory)}]"
+            )
+        return None
+
+    try:
+        # assert that all elements of trajectory are inside the box, apart from the last one
+        for i, pos in enumerate(trajectory[:-1]):
+            assert (
+                pos[0] > 0 and pos[0] < box_width and pos[1] > 0 and pos[1] < box_height
+            ), f"Position {pos} is outside the box at step {i}/{len(trajectory)-1}"
+
+        # Set non-interactive backend to prevent hanging
+        import matplotlib
+
+        matplotlib.use("Agg")
+
+        fig, ax = plt.subplots(figsize=(10, 8))
+
+        # Setup plot
+        ax.set_xlim(-0.5, box_width + 0.5)
+        ax.set_ylim(-0.5, box_height + 0.5)
+        ax.set_aspect("equal")
+        ax.set_xlabel("X (μm)")
+        ax.set_ylabel("Y (μm)")
+        ax.set_title(f"{terminal_reason} - Step 0/{len(trajectory)-1}")
+
+        # Draw box
+        box = patches.Rectangle(
+            (0, 0),
+            box_width,
+            box_height,
+            linewidth=2,
+            edgecolor="black",
+            facecolor="none",
+        )
+        ax.add_patch(box)
+
+        # Draw target
+        target_circle = patches.Circle(
+            target_position,
+            target_tolerance,
+            linewidth=2,
+            edgecolor="green",
+            facecolor="lightgreen",
+            alpha=0.5,
+        )
+        ax.add_patch(target_circle)
+
+        # Initialize animated elements
+        (trajectory_line,) = ax.plot([], [], "lightgray", linewidth=1, alpha=0.7)
+        skyrmion_circle = patches.Circle(
+            (0, 0), 0.2, linewidth=2, edgecolor="red", facecolor="red"
+        )
+        ax.add_patch(skyrmion_circle)
+
+        def animate(frame):
+            # Update title with current step
+            ax.set_title(f"{terminal_reason} - Step {frame}/{len(trajectory)-1}")
+
+            # Update trajectory
+            if frame > 0:
+                traj = np.array(trajectory[: frame + 1])
+                trajectory_line.set_data(traj[:, 0], traj[:, 1])
+
+            # Update skyrmion position
+            pos = trajectory[frame]
+            skyrmion_circle.center = (pos[0], pos[1])
+
+            return trajectory_line, skyrmion_circle
+
+        anim = FuncAnimation(
+            fig,
+            animate,
+            frames=len(trajectory),
+            interval=50,
+            blit=False,  # Changed to False since we're updating the title
+            repeat=False,
+        )
+
+        if save_path:
+            print(f"Saving animation to {save_path}")
+            anim.save(save_path, writer="pillow", fps=4)
+        # close the figure
+        plt.close()
+
+        return anim
+
+    except Exception as e:
+        print(f"Warning: Animation creation failed: {e}")
+        return None
+    finally:
+        plt.close("all")  # Ensure all figures are closed
 
 
 class SkyrmionBoxEnv(gym.Env):
@@ -45,7 +168,6 @@ class SkyrmionBoxEnv(gym.Env):
         gyromagnetic_ratio: float = 1.76e11,  # rad/(s·T)
         saturation_magnetization: float = 1e6,  # A/m
         thickness: float = 1e-9,  # m
-        render_mode: str | None = "rgb_array",
         dry: bool = False,
     ):
         super().__init__()
@@ -77,59 +199,51 @@ class SkyrmionBoxEnv(gym.Env):
         self.action_space = gym.spaces.Box(
             low=-1.0, high=1.0, shape=(2,), dtype=np.float32
         )
+        # THIS HAS TO BE IN ORDER OF THE OBSERVATION SPACE
+        self.observation_bounds = {
+            "x": {"min": 0, "max": box_width},
+            "y": {"min": 0, "max": box_height},
+            "target_x": {"min": 0, "max": box_width},
+            "target_y": {"min": 0, "max": box_height},
+            "box_width": {"min": 0, "max": box_width},
+            "box_height": {"min": 0, "max": box_height},
+            "v_x": {"min": -1e6 * box_width, "max": 1e6 * box_width},
+            "v_y": {"min": -1e6 * box_height, "max": 1e6 * box_height},
+            "j_x": {"min": -1, "max": 1},
+            "j_y": {"min": -1, "max": 1},
+        }
 
         # Observation space: [x, y, target_x, target_y, box_width, box_height, v_x, v_y, j_x, j_y]
         self.observation_space = gym.spaces.Box(
-            low=np.array([0, 0, 0, 0, 0, 0, -np.inf, -np.inf, -1, -1]),
-            high=np.array(
-                [
-                    box_width,
-                    box_height,
-                    box_width,
-                    box_height,
-                    box_width,
-                    box_height,
-                    np.inf,
-                    np.inf,
-                    1,
-                    1,
-                ]
-            ),
+            low=np.array([-1] * len(self.observation_bounds)),
+            high=np.array([1] * len(self.observation_bounds)),
             dtype=np.float32,
         )
-
+        self.terminal_reason: str = ""
         # State variables
         self.position = np.zeros(2)  # [x, y] in μm
         self.velocity = np.zeros(2)  # [v_x, v_y] in μm/s
         self.target_position = np.zeros(2)  # [x_target, y_target] in μm
         self.current_action = np.zeros(2)  # Current applied action
-
+        self.init_position = np.zeros(2)  # [x, y] in μm
         # Episode tracking
         self.step_count = 0
         self.trajectory = []
-
-        # Rendering
-        self.render_mode = render_mode
-        self.screen = None
-        self.clock = None
-        self.screen_width = 800
-        self.screen_height = 600
-
+        self.is_success = False
         if not dry:
             wandb.init(
                 project="Skyrmion Box",
-                name=f"Skyrmion Box",
-                group=f"Skyrmion Box Tests",
+                name="Skyrmion Box",
+                group="Skyrmion Box Tests",
                 config={
                     "max_steps": self.max_steps,
                     "target_tolerance": self.target_tolerance,
-                    "dt": self.dt,
-                    "topological_charge": self.Q,
-                    "gilbert_damping": self.alpha,
+                    "Q": self.Q,
+                    "alpha": self.alpha,
                     "spin_hall_angle": self.theta_SH,
-                    "current_density_scale": self.j_scale,
-                    "gyromagnetic_ratio": self.gamma,
-                    "saturation_magnetization": self.M_s,
+                    "j_scale": self.j_scale,
+                    "gamma": self.gamma,
+                    "Ms": self.M_s,
                     "thickness": self.t,
                     "gyrovector_magnitude": self.G_mag,
                     "dt": self.dt,
@@ -147,30 +261,46 @@ class SkyrmionBoxEnv(gym.Env):
 
         # Random initial position (avoiding edges)
         margin = self.target_tolerance
-        self.position = np.array(
+        self.position = np.asarray(
             [
                 self.np_random.uniform(margin, self.box_width - margin),
                 self.np_random.uniform(margin, self.box_height - margin),
             ]
         )
-
+        self.init_position = self.position.copy()
         # Random target position (avoiding edges)
-        self.target_position = np.array(
-            [
-                self.np_random.uniform(margin, self.box_width - margin),
-                self.np_random.uniform(margin, self.box_height - margin),
-            ]
-        )
-
-        # Ensure target is not too close to initial position
-        while (
-            np.linalg.norm(self.target_position - self.position)
-            < 2 * self.target_tolerance
-        ):
-            self.target_position = np.array(
+        max_attempts = 100  # Add safety limit
+        attempts = 0
+        while attempts < max_attempts:
+            self.target_position = np.asarray(
                 [
                     self.np_random.uniform(margin, self.box_width - margin),
                     self.np_random.uniform(margin, self.box_height - margin),
+                ]
+            )
+
+            if (
+                np.linalg.norm(self.target_position - self.position)
+                >= 2 * self.target_tolerance
+            ):
+                break
+            attempts += 1
+
+        if attempts >= max_attempts:
+            # Fallback: place target at opposite corner
+            print(f"\tFallback: placing target at opposite corner")
+            self.target_position = np.asarray(
+                [
+                    (
+                        self.box_width - margin
+                        if self.position[0] < self.box_width / 2
+                        else margin
+                    ),
+                    (
+                        self.box_height - margin
+                        if self.position[1] < self.box_height / 2
+                        else margin
+                    ),
                 ]
             )
 
@@ -181,10 +311,8 @@ class SkyrmionBoxEnv(gym.Env):
         # Reset episode tracking
         self.step_count = 0
         self.trajectory = [self.position.copy()]
-
+        self.terminal_reason = ""
         observation = self._get_observation()
-        info = self._get_info()
-
         return observation
 
     def step(self, action: np.ndarray) -> tuple[np.ndarray, float, bool, bool, dict]:
@@ -217,12 +345,18 @@ class SkyrmionBoxEnv(gym.Env):
 
         # Solve for velocity
         det_A = self.alpha**2 + self.G_mag**2
-        if det_A > 0:
+        if det_A > 1e-12:  # Add minimum threshold
             A_inv = (
                 np.asarray([[self.alpha, self.G_mag], [-self.G_mag, self.alpha]])
                 / det_A
             )
             self.velocity = A_inv @ F
+
+            # Add velocity limits to prevent numerical issues
+            max_velocity = 1e6  # μm/s
+            velocity_magnitude = np.linalg.norm(self.velocity)
+            if velocity_magnitude > max_velocity:
+                self.velocity = self.velocity / velocity_magnitude * max_velocity
         else:
             self.velocity = np.zeros(2)
 
@@ -237,8 +371,9 @@ class SkyrmionBoxEnv(gym.Env):
 
         # Calculate reward and check termination
         reward = self._calculate_reward()
-        terminated, truncated = self._check_termination()
-
+        done, truncated = self._check_termination()
+        if done and truncated:
+            reward -= 100.0  # penalty for failure
         observation = self._get_observation()
         info = self._get_info()
         if not self.dry:
@@ -246,22 +381,22 @@ class SkyrmionBoxEnv(gym.Env):
                 {
                     "distance_to_target": info["distance_to_target"],
                     "velocity_magnitude": np.linalg.norm(self.velocity),
-                    "current_action": self.current_action.squeeze(),
-                    "position": self.position.tolist(),
-                    "target_position": self.target_position.tolist(),
+                    "j_x": self.current_action[0],
+                    "j_y": self.current_action[1],
+                    "j_mag": np.linalg.norm(self.current_action),
                 }
             )
-        return (
-            observation,
-            reward,
-            terminated,
-            info
-            | {
-                "TimeLimit.truncated": truncated,
-                "is_success": terminated and not truncated,
-                "steps": self.step_count,
-            },
-        )
+        info = info | {
+            "TimeLimit.truncated": truncated,
+            "is_success": done and not truncated,
+            "steps": self.step_count,
+            "terminal_reason": self.terminal_reason,
+        }
+        if done:
+            info["initial_position"] = self.init_position
+            info["trajectory"] = self.trajectory
+
+        return observation, reward, done, info
 
     def _calculate_reward(self) -> float:
         """Calculate reward based on distance to target and other factors."""
@@ -298,33 +433,39 @@ class SkyrmionBoxEnv(gym.Env):
     def _check_termination(self) -> tuple[bool, bool]:
         """Check if episode should terminate."""
         # Success: reached target
+        done, truncated = False, False
+        self.is_success = False
         if (
             np.linalg.norm(self.position - self.target_position)
             <= self.target_tolerance
         ):
-            print(f"Success: {self.position} -> {self.target_position}")
-            return True, False
-        pos_um = self.position
+            # print(f"Success: {self.position} -> {self.target_position}")
+            self.is_success = True
+            self.terminal_reason = "success"
+            done, truncated = True, False
         # Failure: out of bounds
         if (
-            pos_um[0] < 0
-            or pos_um[0] > self.box_width
-            or pos_um[1] < 0
-            or pos_um[1] > self.box_height
+            self.position[0] < 0
+            or self.position[0] > self.box_width
+            or self.position[1] < 0
+            or self.position[1] > self.box_height
         ):
             # print(f"Failure OOBOX: {pos_um}")
-            return True, True
-
+            self.terminal_reason = "out_of_bounds"
+            done, truncated = True, True
+            return done, truncated
         # Truncation, Failure: max steps exceeded
         if self.step_count >= self.max_steps:
             # print(f"Failure MAX STEPS: {self.step_count} -> {self.max_steps}")
-            return False, True
+            self.terminal_reason = "max_steps"
+            done, truncated = True, True
+            return done, truncated
 
-        return False, False
+        return done, truncated
 
     def _get_observation(self) -> np.ndarray:
         """Get current observation."""
-        return np.array(
+        raw_observation = np.asarray(
             [
                 self.position[0],
                 self.position[1],
@@ -339,12 +480,24 @@ class SkyrmionBoxEnv(gym.Env):
             ],
             dtype=np.float32,
         )
+        normalised_observation = np.asarray(
+            [
+                normalise_observation_unit(
+                    raw_observation[i], key, self.observation_bounds
+                )
+                for i, key in enumerate(self.observation_bounds)
+            ]
+        )
+        return normalised_observation
 
     def _get_info(self) -> dict[str, Any]:
         """Get additional information."""
         return {
             "distance_to_target": np.linalg.norm(self.position - self.target_position),
             "target_position": self.target_position.copy(),
+            "target_tolerance": self.target_tolerance,
+            "box_width": self.box_width,
+            "box_height": self.box_height,
             "velocity_magnitude": np.linalg.norm(self.velocity),
             "step_count": self.step_count,
             "success": np.linalg.norm(self.position - self.target_position)
@@ -355,18 +508,10 @@ class SkyrmionBoxEnv(gym.Env):
         """Render the environment."""
         uuid_ = uuid.uuid4()
         path = f"skyrmion_box_plot_{uuid_}.gif"
-        r = self.create_animation(path)
+        r = self.create_animation(path, trace=True)
         if r is not None:
             wandb.log({"skyrmion_box_plot": wandb.Video(path)})
             os.remove(path)
-
-    def close(self):
-        """Clean up rendering resources."""
-        if self.screen is not None:
-            pygame.display.quit()
-            pygame.quit()
-            self.screen = None
-            self.clock = None
 
     def get_physical_parameters(self) -> dict[str, float]:
         """Get the physical parameters of the environment."""
@@ -395,77 +540,20 @@ class SkyrmionBoxEnv(gym.Env):
             self.G_mag = 4 * np.pi * abs(self.Q)
         # Add other parameters as needed
 
-    def create_animation(self, save_path: str | None = None) -> FuncAnimation:
+    def create_animation(
+        self, save_path: str | None = None, trace: bool = False
+    ) -> FuncAnimation | None:
         """Create an animation of the skyrmion trajectory."""
-        if len(self.trajectory) < 2:
-            # raise ValueError("Need at least 2 trajectory points to create animation")
-            return None
-
-        fig, ax = plt.subplots(figsize=(10, 8))
-
-        # Setup plot
-        ax.set_xlim(-0.5, self.box_width + 0.5)
-        ax.set_ylim(-0.5, self.box_height + 0.5)
-        ax.set_aspect("equal")
-        ax.set_xlabel("X (μm)")
-        ax.set_ylabel("Y (μm)")
-        ax.set_title("Skyrmion Motion Animation")
-
-        # Draw box
-        box = patches.Rectangle(
-            (0, 0),
-            self.box_width,
-            self.box_height,
-            linewidth=2,
-            edgecolor="black",
-            facecolor="none",
+        return create_skyrmion_animation(
+            trajectory=self.trajectory,
+            target_position=self.target_position,
+            target_tolerance=self.target_tolerance,
+            box_width=self.box_width,
+            box_height=self.box_height,
+            terminal_reason=self.terminal_reason,
+            save_path=save_path,
+            trace=trace,
         )
-        ax.add_patch(box)
-
-        # Draw target
-        target_circle = patches.Circle(
-            self.target_position,
-            self.target_tolerance,
-            linewidth=2,
-            edgecolor="green",
-            facecolor="lightgreen",
-            alpha=0.5,
-        )
-        ax.add_patch(target_circle)
-
-        # Initialize animated elements
-        (trajectory_line,) = ax.plot([], [], "lightgray", linewidth=1, alpha=0.7)
-        skyrmion_circle = patches.Circle(
-            (0, 0), 0.2, linewidth=2, edgecolor="red", facecolor="red"
-        )
-        ax.add_patch(skyrmion_circle)
-
-        def animate(frame):
-            # Update trajectory
-            if frame > 0:
-                traj = np.array(self.trajectory[: frame + 1])
-                trajectory_line.set_data(traj[:, 0], traj[:, 1])
-
-            # Update skyrmion position
-            pos = self.trajectory[frame]
-            skyrmion_circle.center = (pos[0], pos[1])
-
-            return trajectory_line, skyrmion_circle
-
-        anim = FuncAnimation(
-            fig,
-            animate,
-            frames=len(self.trajectory),
-            interval=50,
-            blit=True,
-            repeat=True,
-        )
-
-        if save_path:
-            anim.save(save_path, writer="pillow", fps=20)
-        # close the figure
-        plt.close()
-        return anim
 
 
 # Example usage and testing
@@ -479,7 +567,6 @@ if __name__ == "__main__":
         spin_hall_angle=0.15,
         dry=True,
     )
-    import os
 
     os.environ["WANDB_MODE"] = "offline"
 
@@ -491,7 +578,7 @@ if __name__ == "__main__":
     # Run a few steps with random actions
     for step in range(100):
         action = env.action_space.sample()
-        obs, reward, terminated, info = env.step(action)
+        obs, reward, done, info = env.step(action)
 
         if step % 10 == 0:
             print(
@@ -500,7 +587,7 @@ if __name__ == "__main__":
 
         # env.render()
 
-        if terminated:
+        if done:
             print(f"Episode ended at step {step}")
             print(f"Success: {info['success']}")
             break
