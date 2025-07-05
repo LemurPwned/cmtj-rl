@@ -7,7 +7,7 @@ import gym
 import numpy as np
 from cmtj import AxialDriver, CVector, Junction, Layer, constantDriver
 from cmtj.utils import echarge, hbar
-from utils.env_utils import normalise_observation_unit
+from envs.env_utils import normalise_observation_unit
 
 import wandb
 
@@ -223,7 +223,7 @@ def create_stt_device(Ms: float, Ku: float, tfm: float = 1e-9):
     demag = [CVector(0, 0, 0), CVector(0, 0, 0), CVector(0, 0, 1)]
     Kdir = CVector(0.1, 0.1, 1.0)
     li = Layer.createSTTLayer(
-        f"layer_0",
+        "layer_0",
         mag=CVector(0.1, 0.1, 1.0),
         anis=Kdir,
         Ms=Ms,

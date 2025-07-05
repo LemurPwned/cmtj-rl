@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import os
 import uuid
 from typing import Any
@@ -21,6 +23,7 @@ def create_skyrmion_animation(
     terminal_reason: str = "",
     save_path: str | None = None,
     trace: bool = False,
+    defect_sites: list[tuple[float, float, float, float]] | None = None,
 ) -> FuncAnimation | None:
     """
     Create an animation of the skyrmion trajectory.
@@ -34,6 +37,7 @@ def create_skyrmion_animation(
         terminal_reason: Reason for episode termination (for title)
         save_path: Optional path to save the animation
         trace: Whether to print debug information
+        defect_sites: List of defect tuples (magnitude, x, y, radius)
 
     Returns:
         FuncAnimation object or None if creation fails
@@ -77,6 +81,36 @@ def create_skyrmion_animation(
             facecolor="none",
         )
         ax.add_patch(box)
+
+        # Draw defects if they exist
+        if defect_sites:
+            for defect in defect_sites:
+                magnitude, x, y, radius = defect
+
+                # Use visual radius similar to interactive game
+                visual_radius = max(
+                    0.1, min(0.3, abs(radius) * 0.2)
+                )  # Scale for visibility
+
+                # Color based on magnitude - attractive (blue) vs repulsive (orange)
+                if magnitude > 0:
+                    color = "orange"
+                    alpha = 0.6
+                    edge_color = "darkorange"
+                else:
+                    color = "lightblue"
+                    alpha = 0.6
+                    edge_color = "darkblue"
+
+                defect_circle = patches.Circle(
+                    (x, y),
+                    visual_radius,
+                    linewidth=1,
+                    edgecolor=edge_color,
+                    facecolor=color,
+                    alpha=alpha,
+                )
+                ax.add_patch(defect_circle)
 
         # Draw target
         target_circle = patches.Circle(
@@ -169,10 +203,13 @@ class SkyrmionBoxEnv(gym.Env):
         saturation_magnetization: float = 1e6,  # A/m
         thickness: float = 1e-9,  # m
         no_defects: int = 0,
+        skyrmion_radius: float = 0.2,  # μm
         dry: bool = False,
+        integration_method: str = "rk4",  # "euler" or "rk4"
     ):
         super().__init__()
         self.dry = dry
+        self.integration_method = integration_method
         # Environment parameters
         self.box_width = box_width
         self.box_height = box_height
@@ -189,7 +226,7 @@ class SkyrmionBoxEnv(gym.Env):
         self.gamma = gyromagnetic_ratio
         self.M_s = saturation_magnetization
         self.t = thickness
-
+        self.skyrmion_radius = skyrmion_radius
         # Derived physical constants
         self.hbar = 1.054571817e-34  # J·s
         self.e = 1.602176634e-19  # C
@@ -249,6 +286,7 @@ class SkyrmionBoxEnv(gym.Env):
                     "thickness": self.t,
                     "gyrovector_magnitude": self.G_mag,
                     "dt": self.dt,
+                    "integration_method": self.integration_method,
                 },
                 save_code=True,
                 # settings=wandb.Settings(code_dir=os.path.abspath(__file__))
@@ -308,16 +346,74 @@ class SkyrmionBoxEnv(gym.Env):
 
         if self.no_defects > 0:
             self.defect_sites = []
+            # Define radii for collision detection
+
             for _ in range(self.no_defects):
-                self.defect_sites.append(
-                    # MAG, X, Y, RADIUS
-                    (
-                        -self.np_random.uniform(0.1, 1) * 1e-1,
-                        self.np_random.uniform(margin, self.box_width - margin),
-                        self.np_random.uniform(margin, self.box_height - margin),
-                        self.np_random.uniform(0.3, 2),
+                max_defect_attempts = 100
+                defect_attempts = 0
+
+                while defect_attempts < max_defect_attempts:
+                    defect_x = self.np_random.uniform(margin, self.box_width - margin)
+                    defect_y = self.np_random.uniform(margin, self.box_height - margin)
+                    defect_pos = np.asarray([defect_x, defect_y])
+                    defect_radius = self.np_random.uniform(0.3, self.box_height // 5)
+
+                    # Check distance from initial position (skyrmion center to defect center)
+                    distance_from_source = np.linalg.norm(defect_pos - self.position)
+                    min_distance_from_source = (
+                        self.skyrmion_radius + defect_radius + 0.1
+                    )  # Add small buffer
+
+                    # Check distance from target (target center to defect center)
+                    distance_from_target = np.linalg.norm(
+                        defect_pos - self.target_position
                     )
-                )
+                    min_distance_from_target = (
+                        self.target_tolerance + defect_radius + 0.1
+                    )  # Add small buffer
+
+                    # Check distance from other defects to avoid overlapping defects
+                    valid_placement = True
+                    for existing_defect in self.defect_sites:
+                        existing_x, existing_y, existing_radius = (
+                            existing_defect[1],
+                            existing_defect[2],
+                            existing_defect[3],
+                        )
+                        distance_from_existing = np.linalg.norm(
+                            defect_pos - np.asarray([existing_x, existing_y])
+                        )
+                        min_distance_from_existing = (
+                            defect_radius + existing_radius + 0.1
+                        )  # Add small buffer
+
+                        if distance_from_existing < min_distance_from_existing:
+                            valid_placement = False
+                            break
+
+                    if (
+                        distance_from_source >= min_distance_from_source
+                        and distance_from_target >= min_distance_from_target
+                        and valid_placement
+                    ):
+                        self.defect_sites.append(
+                            # MAG, X, Y, RADIUS
+                            (
+                                -3,
+                                defect_x,
+                                defect_y,
+                                defect_radius,
+                            )
+                        )
+                        break
+
+                    defect_attempts += 1
+
+                # If we couldn't place a defect after max attempts, skip it
+                if defect_attempts >= max_defect_attempts:
+                    print(
+                        f"Warning: Could not place defect {len(self.defect_sites)+1} after {max_defect_attempts} attempts"
+                    )
 
         # Initialize velocity and action
         self.velocity = np.zeros(2)
@@ -330,26 +426,24 @@ class SkyrmionBoxEnv(gym.Env):
         observation = self._get_observation()
         return observation
 
-    def step(self, action: np.ndarray) -> tuple[np.ndarray, float, bool, bool, dict]:
-        """Execute one time step within the environment."""
-        self.step_count += 1
+    def _compute_velocity(self, position: np.ndarray, action: np.ndarray) -> np.ndarray:
+        """
+        Compute velocity from position and action using Thiele's equation.
 
-        # Clip and store action
-        action = np.clip(action, -1.0, 1.0)
-        self.current_action = action.copy()
+        Args:
+            position: Current position [x, y] in μm
+            action: Current action [j_x, j_y] normalized to [-1, 1]
 
+        Returns:
+            velocity: Velocity [v_x, v_y] in μm/s
+        """
         # Convert normalized action to current density (A/m²)
         j = action * self.j_scale  # [j_x, j_y]
-
-        # Solve Thiele's equation for velocity
-        # G × v + α D · v + F = 0
-        # Rearranging: v = (G × F - α D · F) / (G² + α² D²)
 
         # Force from spin orbit torque: F = (ℏ θ_SH j) / (2e M_s t)
         F = (self.hbar * self.theta_SH * j) / (2 * self.e * self.M_s * self.t)
 
-        # For 2D motion, G × v = G_mag * [-v_y, v_x] (assuming Q < 0)
-        # D · v = v (assuming isotropic dissipation)
+        # Add conservative forces from defects
         F_cons_vec = np.zeros(2)
         for (
             defect_mag,
@@ -357,12 +451,12 @@ class SkyrmionBoxEnv(gym.Env):
             defect_site_y,
             defect_site_radius,
         ) in self.defect_sites:
-            dUx = (defect_site_x - self.position[0]) / defect_site_radius
-            dUy = (defect_site_y - self.position[1]) / defect_site_radius
+            dUx = (defect_site_x - position[0]) / defect_site_radius
+            dUy = (defect_site_y - position[1]) / defect_site_radius
             Udef = defect_mag * np.exp(
                 -(
                     np.linalg.norm(
-                        self.position - np.asarray([defect_site_x, defect_site_y])
+                        position - np.asarray([defect_site_x, defect_site_y])
                     )
                     ** 2
                     / (2 * defect_site_radius**2)
@@ -371,35 +465,85 @@ class SkyrmionBoxEnv(gym.Env):
             F_cons_vec -= np.asarray([dUx, dUy]) * Udef
 
         F_tot = F + F_cons_vec
-        # Solve the system:
-        # -G_mag * v_y + α * v_x = F_x
-        #  G_mag * v_x + α * v_y = F_y
 
+        # Solve Thiele's equation: G × v + α D · v + F = 0
+        # For 2D: -G_mag * v_y + α * v_x = F_x
+        #          G_mag * v_x + α * v_y = F_y
         # Matrix form: [α, -G_mag; G_mag, α] * [v_x; v_y] = [F_x; F_y]
-        # A = np.array([[self.alpha, -self.G_mag], [self.G_mag, self.alpha]])
 
-        # Solve for velocity
         det_A = self.alpha**2 + self.G_mag**2
         if det_A > 1e-12:  # Add minimum threshold
             A_inv = (
                 np.asarray([[self.alpha, self.G_mag], [-self.G_mag, self.alpha]])
                 / det_A
             )
-            self.velocity = A_inv @ F_tot
+            velocity = A_inv @ F_tot
 
             # Add velocity limits to prevent numerical issues
             max_velocity = 1e6  # μm/s
-            velocity_magnitude = np.linalg.norm(self.velocity)
+            velocity_magnitude = np.linalg.norm(velocity)
             if velocity_magnitude > max_velocity:
-                self.velocity = self.velocity / velocity_magnitude * max_velocity
+                velocity = velocity / velocity_magnitude * max_velocity
         else:
-            self.velocity = np.zeros(2)
+            velocity = np.zeros(2)
 
         # Convert velocity from m/s to μm/s
-        self.velocity *= 1e6
+        velocity *= 1e6
 
-        # Update position using Euler integration
-        self.position += self.velocity * self.dt  # Convert dt to appropriate scale
+        return velocity
+
+    def _rk4_step(
+        self, position: np.ndarray, action: np.ndarray, dt: float
+    ) -> tuple[np.ndarray, np.ndarray]:
+        """
+        Perform one RK4 integration step.
+
+        Args:
+            position: Current position [x, y] in μm
+            action: Current action [j_x, j_y] normalized to [-1, 1]
+            dt: Time step in seconds
+
+        Returns:
+            new_position: Updated position [x, y] in μm
+            velocity: Final velocity [v_x, v_y] in μm/s
+        """
+        # RK4 for dx/dt = v(x, action)
+        # k1 = f(x, t) = v(x, action)
+        k1 = self._compute_velocity(position, action)
+
+        # k2 = f(x + k1*dt/2, t + dt/2) = v(x + k1*dt/2, action)
+        k2 = self._compute_velocity(position + k1 * dt / 2, action)
+
+        # k3 = f(x + k2*dt/2, t + dt/2) = v(x + k2*dt/2, action)
+        k3 = self._compute_velocity(position + k2 * dt / 2, action)
+
+        # k4 = f(x + k3*dt, t + dt) = v(x + k3*dt, action)
+        k4 = self._compute_velocity(position + k3 * dt, action)
+
+        # Combine: x_new = x + (k1 + 2*k2 + 2*k3 + k4) * dt / 6
+        new_position = position + (k1 + 2 * k2 + 2 * k3 + k4) * dt / 6
+
+        # Use final velocity for reporting
+        final_velocity = self._compute_velocity(new_position, action)
+
+        return new_position, final_velocity
+
+    def step(self, action: np.ndarray) -> tuple[np.ndarray, float, bool, bool, dict]:
+        """Execute one time step within the environment."""
+        self.step_count += 1
+
+        # Clip and store action
+        action = np.clip(action, -1.0, 1.0)
+        self.current_action = action.copy()
+
+        # Update position using selected integration method
+        if self.integration_method == "rk4":
+            self.position, self.velocity = self._rk4_step(
+                self.position, action, self.dt
+            )
+        else:  # euler
+            self.velocity = self._compute_velocity(self.position, action)
+            self.position += self.velocity * self.dt
 
         # Store trajectory
         self.trajectory.append(self.position.copy())
@@ -496,6 +640,22 @@ class SkyrmionBoxEnv(gym.Env):
             done, truncated = True, True
             return done, truncated
 
+        for (
+            _,
+            defect_site_x,
+            defect_site_y,
+            defect_site_radius,
+        ) in self.defect_sites:
+            if (
+                np.linalg.norm(
+                    self.position - np.asarray([defect_site_x, defect_site_y])
+                )
+                <= defect_site_radius / 2
+            ):
+                self.terminal_reason = "defect"
+                done, truncated = True, True
+                return done, truncated
+
         return done, truncated
 
     def _get_observation(self) -> np.ndarray:
@@ -560,6 +720,7 @@ class SkyrmionBoxEnv(gym.Env):
             "thickness": self.t,
             "gyrovector_magnitude": self.G_mag,
             "dt": self.dt,
+            "integration_method": self.integration_method,
         }
 
     def set_physical_parameters(self, **kwargs):
@@ -573,6 +734,8 @@ class SkyrmionBoxEnv(gym.Env):
         if "topological_charge" in kwargs:
             self.Q = kwargs["topological_charge"]
             self.G_mag = 4 * np.pi * abs(self.Q)
+        if "integration_method" in kwargs:
+            self.integration_method = kwargs["integration_method"]
         # Add other parameters as needed
 
     def create_animation(
@@ -588,12 +751,13 @@ class SkyrmionBoxEnv(gym.Env):
             terminal_reason=self.terminal_reason,
             save_path=save_path,
             trace=trace,
+            defect_sites=self.defect_sites,
         )
 
 
 # Example usage and testing
 if __name__ == "__main__":
-    # Create environment
+    # Create environment with RK4 integration
     env = SkyrmionBoxEnv(
         box_width=5.0,
         box_height=5.0,
@@ -601,6 +765,7 @@ if __name__ == "__main__":
         gilbert_damping=0.1,
         spin_hall_angle=0.15,
         dry=True,
+        integration_method="rk4",  # Use RK4 integration
     )
 
     os.environ["WANDB_MODE"] = "offline"

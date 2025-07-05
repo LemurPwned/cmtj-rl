@@ -227,7 +227,7 @@ def run_experiment(args):
         extra_callback = SkyrmionTrajectoryCollectionCallback(
             run_id=run.id,
             collect_freq=eval_cfg["eval_freq"],
-            n_trajectories=3,
+            n_trajectories=1,
         )
 
     eval_callback = EvalCallback(

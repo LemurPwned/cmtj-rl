@@ -2,7 +2,7 @@ import matplotlib.patches as patches
 import matplotlib.pyplot as plt
 import numpy as np
 from env_utils import unnormalise_observation
-from matplotlib.widgets import Button, TextBox
+from matplotlib.widgets import Button, Slider
 from skyrmion_box_env import SkyrmionBoxEnv
 
 
@@ -54,7 +54,7 @@ class InteractiveSkyrmionGame:
         self.ax_main.set_aspect("equal")
         self.ax_main.set_xlabel("X (μm)")
         self.ax_main.set_ylabel("Y (μm)")
-        self.ax_main.set_title("Interactive Skyrmion Control Game")
+        self.ax_main.set_title("Interactive Skyrmion Control Game - Actual Scale (μm)")
 
         # Draw box
         box = patches.Rectangle(
@@ -67,9 +67,13 @@ class InteractiveSkyrmionGame:
         )
         self.ax_main.add_patch(box)
 
-        # Initialize skyrmion and target (will be updated in reset)
+        # Initialize skyrmion with realistic size (typical skyrmion ~100-200 nm diameter)
         self.skyrmion_circle = patches.Circle(
-            (0, 0), 0.2, linewidth=2, edgecolor="red", facecolor="red"
+            (0, 0),
+            0.1,
+            linewidth=2,
+            edgecolor="red",
+            facecolor="red",  # 0.1 μm radius = 200 nm diameter
         )
         self.ax_main.add_patch(self.skyrmion_circle)
 
@@ -108,26 +112,32 @@ class InteractiveSkyrmionGame:
         )
 
     def setup_controls(self):
-        """Setup the control panel with buttons and input fields."""
+        """Setup the control panel with buttons and sliders."""
         self.ax_controls.set_xlim(0, 1)
         self.ax_controls.set_ylim(0, 1)
         self.ax_controls.axis("off")
         self.ax_controls.set_title("Controls")
 
         # Current input fields
-        self.ax_controls.text(0.1, 0.9, "Current Controls:", fontsize=12, weight="bold")
-        self.ax_controls.text(0.1, 0.8, "J_x (normalized [-1,1]):", fontsize=10)
-        self.ax_controls.text(0.1, 0.65, "J_y (normalized [-1,1]):", fontsize=10)
+        self.ax_controls.text(
+            0.05, 0.9, "Current Controls:", fontsize=12, weight="bold"
+        )
+        self.ax_controls.text(0.05, 0.82, "J_x (normalized):", fontsize=10)
+        self.ax_controls.text(0.05, 0.67, "J_y (normalized):", fontsize=10)
 
-        # Text boxes for current input
-        ax_jx = plt.axes([0.65, 0.78, 0.15, 0.05])
-        ax_jy = plt.axes([0.65, 0.63, 0.15, 0.05])
+        # Horizontal sliders for current input - positioned within the control panel
+        ax_jx = plt.axes([0.55, 0.82, 0.35, 0.03])  # [left, bottom, width, height]
+        ax_jy = plt.axes([0.55, 0.67, 0.35, 0.03])
 
-        self.textbox_jx = TextBox(ax_jx, "", initial="0.0")
-        self.textbox_jy = TextBox(ax_jy, "", initial="0.0")
+        self.slider_jx = Slider(
+            ax_jx, "", -1.0, 1.0, valinit=0.0, valfmt="%.2f", orientation="horizontal"
+        )
+        self.slider_jy = Slider(
+            ax_jy, "", -1.0, 1.0, valinit=0.0, valfmt="%.2f", orientation="horizontal"
+        )
 
-        self.textbox_jx.on_submit(self.update_jx)
-        self.textbox_jy.on_submit(self.update_jy)
+        self.slider_jx.on_changed(self.update_jx)
+        self.slider_jy.on_changed(self.update_jy)
 
         # Control buttons
         ax_start = plt.axes([0.55, 0.45, 0.15, 0.06])
@@ -143,35 +153,25 @@ class InteractiveSkyrmionGame:
         self.btn_reset.on_clicked(self.reset_game)
 
         # Info display
-        self.ax_controls.text(0.1, 0.15, "Game Info:", fontsize=12, weight="bold")
+        self.ax_controls.text(0.05, 0.15, "Game Info:", fontsize=12, weight="bold")
         self.info_text = self.ax_controls.text(
-            0.1, 0.05, "", fontsize=9, verticalalignment="top"
+            0.05, 0.05, "", fontsize=9, verticalalignment="top"
         )
 
-    def update_jx(self, text):
-        """Update J_x value from text input."""
-        try:
-            self.j_x = float(text)
-            self.j_x = np.clip(self.j_x, -1.0, 1.0)
-        except ValueError:
-            self.j_x = 0.0
-        self.textbox_jx.set_val(f"{self.j_x:.2f}")
+    def update_jx(self, val):
+        """Update J_x value from slider."""
+        self.j_x = val
 
-    def update_jy(self, text):
-        """Update J_y value from text input."""
-        try:
-            self.j_y = float(text)
-            self.j_y = np.clip(self.j_y, -1.0, 1.0)
-        except ValueError:
-            self.j_y = 0.0
-        self.textbox_jy.set_val(f"{self.j_y:.2f}")
+    def update_jy(self, val):
+        """Update J_y value from slider."""
+        self.j_y = val
 
     def start_game(self, event):
         """Start a new game."""
         self.reset_game(event)
         self.game_active = True
         self.update_status(
-            "Game started! Use the current controls and click 'Take Step'"
+            "Game started! Use the current sliders and click 'Take Step'"
         )
 
     def reset_game(self, event):
@@ -187,8 +187,8 @@ class InteractiveSkyrmionGame:
         # Reset input values
         self.j_x = 0.0
         self.j_y = 0.0
-        self.textbox_jx.set_val("0.0")
-        self.textbox_jy.set_val("0.0")
+        self.slider_jx.reset()
+        self.slider_jy.reset()
 
         # Update defect visualization
         self.update_defects()
@@ -204,18 +204,14 @@ class InteractiveSkyrmionGame:
             circle.remove()
         self.defect_circles = []
 
-        # Add new defect circles
+        # Add new defect circles at actual scale
         if hasattr(self.env, "defect_sites") and self.env.defect_sites:
             for defect in self.env.defect_sites:
                 magnitude, x, y, radius = defect
+                print(f"Defect: {magnitude=:.2f}, {x=:.2f}, {y=:.2f}, {radius=:.2f}")
 
-                # Scale the visual radius for better visibility
-                visual_radius = (
-                    abs(radius) * 1e10
-                )  # Convert from very small to visible scale
-                visual_radius = max(
-                    0.1, min(0.3, visual_radius)
-                )  # Clamp between 0.1 and 0.3
+                # Keep actual scale in micrometers - no artificial scaling
+                visual_radius = radius
 
                 # Color based on magnitude - attractive (blue) vs repulsive (orange)
                 if magnitude > 0:
@@ -240,7 +236,9 @@ class InteractiveSkyrmionGame:
 
     def take_step(self, event):
         """Take one step in the environment with current user input."""
+        print(f"Taking step with current: {self.j_x}, {self.j_y}")
         if not self.game_active:
+            print("Game not active")
             self.update_status("Please start the game first!")
             return
 
@@ -248,7 +246,9 @@ class InteractiveSkyrmionGame:
         action = np.array([self.j_x, self.j_y], dtype=np.float32)
 
         # Take step in environment
-        obs, reward, terminated, info = self.env.step(action)
+        print(f"Action: {action}")
+        obs, _, done, info = self.env.step(action)
+
         self.current_obs = obs
         # Denormalize the observation for display
         self.current_obs_denorm = unnormalise_observation(
@@ -260,7 +260,8 @@ class InteractiveSkyrmionGame:
         self.update_display()
 
         # Check game status
-        if terminated:
+        if done:
+            print("Game over due to done. Reason: ", info)
             if info.get("is_success", False):
                 self.update_status(
                     f"🎉 SUCCESS! Reached target in {self.step_count} steps!"
@@ -268,7 +269,7 @@ class InteractiveSkyrmionGame:
             elif info.get("TimeLimit.truncated", False):
                 self.update_status(f"⏰ Time limit reached! ({self.step_count} steps)")
             else:
-                self.update_status(f"💥 Game over! Skyrmion went out of bounds")
+                self.update_status("💥 Game over! Skyrmion went out of bounds")
             self.game_active = False
         else:
             distance = info["distance_to_target"]
@@ -290,7 +291,7 @@ class InteractiveSkyrmionGame:
         # Update skyrmion position
         self.skyrmion_circle.center = (pos_x, pos_y)
 
-        # Update target position and size
+        # Update target position and size (actual scale)
         self.target_circle.center = (target_x, target_y)
         self.target_circle.set_radius(self.env.target_tolerance)
 
@@ -299,10 +300,31 @@ class InteractiveSkyrmionGame:
             traj = np.array(self.env.trajectory)
             self.trajectory_line.set_data(traj[:, 0], traj[:, 1])
 
-        # Update velocity arrow
+        # Update velocity arrow with proper scaling
         if np.linalg.norm([vel_x, vel_y]) > 1e-6:
-            # Scale velocity for visualization (velocity is in μm/s, scale it down)
-            scale = 1e-5  # Adjust this scale factor as needed for visibility
+            # Scale velocity for visualization - velocity is in μm/s
+            # Use adaptive scaling to keep arrows visible but proportional
+            velocity_magnitude = np.linalg.norm([vel_x, vel_y])
+
+            # Base scale factor
+            scale = 1e-6
+
+            # Adaptive scaling based on velocity magnitude
+            if velocity_magnitude > 1e6:  # Very high velocity
+                scale = 1e-7
+            elif velocity_magnitude > 1e5:  # High velocity
+                scale = 1e-6
+            elif velocity_magnitude > 1e4:  # Medium velocity
+                scale = 1e-5
+            else:  # Low velocity
+                scale = 1e-4
+
+            # Ensure arrow doesn't exceed reasonable size
+            arrow_length = velocity_magnitude * scale
+            max_arrow_length = min(self.env.box_width, self.env.box_height) * 0.2
+            if arrow_length > max_arrow_length:
+                scale = max_arrow_length / velocity_magnitude
+
             self.velocity_arrow.set_position((pos_x, pos_y))
             self.velocity_arrow.xy = (pos_x + vel_x * scale, pos_y + vel_y * scale)
         else:
@@ -312,11 +334,14 @@ class InteractiveSkyrmionGame:
         # Update info panel with defect information
         defect_info = ""
         if hasattr(self.env, "defect_sites") and self.env.defect_sites:
-            defect_info = f"\nDefects: {len(self.env.defect_sites)}"
+            defect_info = (
+                f"\nDefects: {len(self.env.defect_sites)} "
+                f"(radii: {[f'{d[3]:.1f}' for d in self.env.defect_sites]} μm)"
+            )
 
         info_text = f"""Position: ({pos_x:.2f}, {pos_y:.2f}) μm
 Target: ({target_x:.2f}, {target_y:.2f}) μm
-Velocity: ({vel_x:.1f}, {vel_y:.1f}) μm/s
+Velocity: ({vel_x:.1e}, {vel_y:.1e}) μm/s
 Current: ({self.j_x:.2f}, {self.j_y:.2f})
 Steps: {self.step_count}/{self.env.max_steps}{defect_info}"""
 
@@ -344,25 +369,30 @@ def main():
     print("\nInstructions:")
     print("1. Click 'Reset' to initialize the game")
     print("2. Click 'Start Game' to begin")
-    print("3. Enter current values J_x and J_y (normalized between -1 and 1)")
+    print(
+        "3. Use the sliders to set current values J_x and J_y (normalized between -1 and 1)"
+    )
     print("4. Click 'Take Step' to apply the current and move the skyrmion")
     print("5. Goal: Navigate the red skyrmion to the green target area")
-    print("\nPhysics:")
+    print("\nPhysics (All dimensions in micrometers):")
     print("- The skyrmion follows Thiele's equation of motion")
     print("- Current creates forces that move the skyrmion")
     print("- Gyrovector causes the skyrmion to move perpendicular to applied force")
+    print("- Red circle: skyrmion (~200 nm diameter)")
+    print("- Green circle: target area")
     print("- Orange circles: repulsive defects, Blue circles: attractive defects")
+    print("- All dimensions are shown at actual scale in micrometers")
     print("- Try different current combinations to understand the physics!")
 
-    # Environment parameters - you can modify these
+    # Environment parameters - realistic scales in micrometers
     env_config = {
-        "box_width": 5.0,
-        "box_height": 5.0,
+        "box_width": 5.0,  # 5 μm
+        "box_height": 5.0,  # 5 μm
         "max_steps": 500,
-        "target_tolerance": 0.3,
+        "target_tolerance": 0.3,  # 300 nm
         "gilbert_damping": 0.1,
         "spin_hall_angle": 0.15,
-        "no_defects": 3,  # Add defects to make the game more interesting
+        "no_defects": 1,  # Add defects to make the game more interesting
         "dt": 1e-5,
         "dry": True,  # Don't log to wandb for interactive game
     }

@@ -75,6 +75,9 @@ class SkyrmionTrajectoryCollectionCallback(BaseCallback):
                                 terminal_reason=info[0]["terminal_reason"],
                                 trace=True,
                                 save_path=path,
+                                defect_sites=getattr(
+                                    self.training_env.envs[0], "defect_sites", None
+                                ),
                             )
                             if r:
                                 wandb.log({"skyrmion_box_plot": wandb.Video(path)})

@@ -19,6 +19,7 @@ env:
   gilbert_damping: 0.035
   spin_hall_angle: 0.35
   target_tolerance: 0.2
+  no_defects: 10
 
 
 evaluation:
