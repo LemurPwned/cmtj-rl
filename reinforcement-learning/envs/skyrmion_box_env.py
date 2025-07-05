@@ -2,13 +2,18 @@ from __future__ import annotations
 
 import os
 import uuid
-from typing import Any
+from typing import Any, Literal
 
 import gym
 import matplotlib.patches as patches
 import matplotlib.pyplot as plt
 import numpy as np
-from env_utils import normalise_observation_unit
+
+try:
+    from env_utils import normalise_observation_unit
+except ModuleNotFoundError:
+    from envs.env_utils import normalise_observation_unit
+
 from matplotlib.animation import FuncAnimation
 
 import wandb
@@ -24,6 +29,7 @@ def create_skyrmion_animation(
     save_path: str | None = None,
     trace: bool = False,
     defect_sites: list[tuple[float, float, float, float]] | None = None,
+    skyrmion_radius: float = 0.2,
 ) -> FuncAnimation | None:
     """
     Create an animation of the skyrmion trajectory.
@@ -88,10 +94,7 @@ def create_skyrmion_animation(
                 magnitude, x, y, radius = defect
 
                 # Use visual radius similar to interactive game
-                visual_radius = max(
-                    0.1, min(0.3, abs(radius) * 0.2)
-                )  # Scale for visibility
-
+                visual_radius = radius
                 # Color based on magnitude - attractive (blue) vs repulsive (orange)
                 if magnitude > 0:
                     color = "orange"
@@ -126,7 +129,7 @@ def create_skyrmion_animation(
         # Initialize animated elements
         (trajectory_line,) = ax.plot([], [], "lightgray", linewidth=1, alpha=0.7)
         skyrmion_circle = patches.Circle(
-            (0, 0), 0.2, linewidth=2, edgecolor="red", facecolor="red"
+            (0, 0), skyrmion_radius, linewidth=2, edgecolor="red", facecolor="red"
         )
         ax.add_patch(skyrmion_circle)
 
@@ -205,7 +208,7 @@ class SkyrmionBoxEnv(gym.Env):
         no_defects: int = 0,
         skyrmion_radius: float = 0.2,  # μm
         dry: bool = False,
-        integration_method: str = "rk4",  # "euler" or "rk4"
+        integration_method: Literal["euler", "rk4"] = "rk4",  # "euler" or "rk4"
     ):
         super().__init__()
         self.dry = dry
@@ -399,7 +402,7 @@ class SkyrmionBoxEnv(gym.Env):
                         self.defect_sites.append(
                             # MAG, X, Y, RADIUS
                             (
-                                -3,
+                                -np.random.uniform(1e-3, 1e-2),
                                 defect_x,
                                 defect_y,
                                 defect_radius,
@@ -646,12 +649,9 @@ class SkyrmionBoxEnv(gym.Env):
             defect_site_y,
             defect_site_radius,
         ) in self.defect_sites:
-            if (
-                np.linalg.norm(
-                    self.position - np.asarray([defect_site_x, defect_site_y])
-                )
-                <= defect_site_radius / 2
-            ):
+            if np.linalg.norm(
+                self.position - np.asarray([defect_site_x, defect_site_y])
+            ) <= (defect_site_radius + self.skyrmion_radius):
                 self.terminal_reason = "defect"
                 done, truncated = True, True
                 return done, truncated

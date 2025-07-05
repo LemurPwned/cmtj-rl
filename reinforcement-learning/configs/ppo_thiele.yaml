@@ -14,12 +14,12 @@ net:
 ##### Thiele's equation #####
 env:
   type: skyrmion_box
-  max_steps: 300
-  dt: 5.0e-5
+  max_steps: 500
+  dt: 1.0e-5
   gilbert_damping: 0.035
   spin_hall_angle: 0.35
   target_tolerance: 0.2
-  no_defects: 10
+  no_defects: 5
 
 
 evaluation:
