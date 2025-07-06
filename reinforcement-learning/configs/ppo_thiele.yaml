@@ -1,5 +1,5 @@
 net:
-  type: sac
+  type: ppo
   device: cpu
   seed: 2
   gamma: 0.99
@@ -15,7 +15,7 @@ net:
 env:
   type: skyrmion_box
   max_steps: 500
-  dt: 1.0e-5
+  dt: 5.0e-5
   gilbert_damping: 0.035
   spin_hall_angle: 0.35
   target_tolerance: 0.2

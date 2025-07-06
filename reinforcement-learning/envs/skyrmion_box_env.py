@@ -331,7 +331,7 @@ class SkyrmionBoxEnv(gym.Env):
 
         if attempts >= max_attempts:
             # Fallback: place target at opposite corner
-            print(f"\tFallback: placing target at opposite corner")
+            print("\tFallback: placing target at opposite corner")
             self.target_position = np.asarray(
                 [
                     (
@@ -415,7 +415,8 @@ class SkyrmionBoxEnv(gym.Env):
                 # If we couldn't place a defect after max attempts, skip it
                 if defect_attempts >= max_defect_attempts:
                     print(
-                        f"Warning: Could not place defect {len(self.defect_sites)+1} after {max_defect_attempts} attempts"
+                        f"Warning: Could not place defect {len(self.defect_sites)+1} "
+                        f"after {max_defect_attempts} attempts"
                     )
 
         # Initialize velocity and action
@@ -577,6 +578,7 @@ class SkyrmionBoxEnv(gym.Env):
         if done:
             info["initial_position"] = self.init_position
             info["trajectory"] = self.trajectory
+            info["defects"] = self.defect_sites
 
         return observation, reward, done, info
 

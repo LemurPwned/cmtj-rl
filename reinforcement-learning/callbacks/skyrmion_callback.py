@@ -64,6 +64,7 @@ class SkyrmionTrajectoryCollectionCallback(BaseCallback):
                             # self.training_env.render()
                             trajectory = info[0]["trajectory"]
                             target_position = info[0]["target_position"]
+                            defects = info[0]["defects"]
                             uuid_ = uuid.uuid4()
                             path = f"skyrmion_box_plot_{uuid_}.gif"
                             r = create_skyrmion_animation(
@@ -75,9 +76,7 @@ class SkyrmionTrajectoryCollectionCallback(BaseCallback):
                                 terminal_reason=info[0]["terminal_reason"],
                                 trace=True,
                                 save_path=path,
-                                defect_sites=getattr(
-                                    self.training_env.envs[0], "defect_sites", None
-                                ),
+                                defect_sites=defects,
                             )
                             if r:
                                 wandb.log({"skyrmion_box_plot": wandb.Video(path)})
