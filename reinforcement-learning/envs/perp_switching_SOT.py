@@ -820,10 +820,14 @@ class PerpSwitchingSOTEnv(gym.Env):
             self.eval_log = log["layer_0_mz"]
             self.eval_log_time = np.asarray(log["time"]) * 1e9
             mz_final = np.mean(self.eval_log[-100:])
-            # remember to restore the magnetisation
+            # remember to restore the magnetisation and the anisotropy driver
+            self.device.setLayerAnisotropyDriver("layer_0", constantDriver(self.K_vcma))
             self.device.setLayerMagnetisation("layer_0", saved_mag)
             if self.use_reference_device:
                 self.reference_device.setLayerMagnetisation("layer_0", saved_mag_ref)
+                self.reference_device.setLayerAnisotropyDriver(
+                    "layer_0", constantDriver(self.Ku)
+                )
 
             # adjust the reward if the MZ is not stable
             if np.abs(mz_final - self.target_condition.z) <= self.success_threshold:

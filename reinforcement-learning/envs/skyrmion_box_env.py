@@ -208,6 +208,7 @@ class SkyrmionBoxEnv(gym.Env):
         no_defects: int = 0,
         skyrmion_radius: float = 0.2,  # μm
         dry: bool = False,
+        include_defect_features: bool = True,
         integration_method: Literal["euler", "rk4"] = "rk4",  # "euler" or "rk4"
     ):
         super().__init__()
@@ -254,13 +255,37 @@ class SkyrmionBoxEnv(gym.Env):
             "j_x": {"min": -1, "max": 1},
             "j_y": {"min": -1, "max": 1},
         }
+        self.min_defect_radius = 0.3
+        self.max_defect_radius = box_width // 5
+        additional_defect_features = 3
+        self.max_defect_in_observation = 3
+        self.include_defect_features = include_defect_features
 
-        # Observation space: [x, y, target_x, target_y, box_width, box_height, v_x, v_y, j_x, j_y]
+        total_defect_features = (
+            additional_defect_features
+            * min(self.max_defect_in_observation, self.no_defects)
+            if self.include_defect_features and self.no_defects > 0
+            else 0
+        )
+        # Observation space: [x, y, target_x, target_y, box_width, box_height, v_x, v_y, j_x, j_y, *defect_features]
         self.observation_space = gym.spaces.Box(
-            low=np.array([-1] * len(self.observation_bounds)),
-            high=np.array([1] * len(self.observation_bounds)),
+            low=np.array([-1] * (len(self.observation_bounds) + total_defect_features)),
+            high=np.array([1] * (len(self.observation_bounds) + total_defect_features)),
             dtype=np.float32,
         )
+        if self.no_defects > 0 and self.include_defect_features:
+            self.observation_bounds["defect_positions_x"] = {
+                "min": 0,
+                "max": box_width,
+            }
+            self.observation_bounds["defect_positions_y"] = {
+                "min": 0,
+                "max": box_height,
+            }
+            self.observation_bounds["defect_positions_radius"] = {
+                "min": self.min_defect_radius,
+                "max": self.max_defect_radius,
+            }
         self.terminal_reason: str = ""
         # State variables
         self.position = np.zeros(2)  # [x, y] in μm
@@ -359,7 +384,9 @@ class SkyrmionBoxEnv(gym.Env):
                     defect_x = self.np_random.uniform(margin, self.box_width - margin)
                     defect_y = self.np_random.uniform(margin, self.box_height - margin)
                     defect_pos = np.asarray([defect_x, defect_y])
-                    defect_radius = self.np_random.uniform(0.3, self.box_height // 5)
+                    defect_radius = self.np_random.uniform(
+                        self.min_defect_radius, self.max_defect_radius
+                    )
 
                     # Check distance from initial position (skyrmion center to defect center)
                     distance_from_source = np.linalg.norm(defect_pos - self.position)
@@ -448,25 +475,7 @@ class SkyrmionBoxEnv(gym.Env):
         F = (self.hbar * self.theta_SH * j) / (2 * self.e * self.M_s * self.t)
 
         # Add conservative forces from defects
-        F_cons_vec = np.zeros(2)
-        for (
-            defect_mag,
-            defect_site_x,
-            defect_site_y,
-            defect_site_radius,
-        ) in self.defect_sites:
-            dUx = (defect_site_x - position[0]) / defect_site_radius
-            dUy = (defect_site_y - position[1]) / defect_site_radius
-            Udef = defect_mag * np.exp(
-                -(
-                    np.linalg.norm(
-                        position - np.asarray([defect_site_x, defect_site_y])
-                    )
-                    ** 2
-                    / (2 * defect_site_radius**2)
-                )
-            )
-            F_cons_vec -= np.asarray([dUx, dUy]) * Udef
+        F_cons_vec = self._compute_defect_forces(position)
 
         F_tot = F + F_cons_vec
 
@@ -495,6 +504,39 @@ class SkyrmionBoxEnv(gym.Env):
         velocity *= 1e6
 
         return velocity
+
+    def _compute_defect_forces(self, position: np.ndarray) -> np.ndarray:
+        """Compute forces from defects with improved model."""
+        F_defects = np.zeros(2)
+
+        for defect_mag, defect_x, defect_y, defect_radius in self.defect_sites:
+            defect_pos = np.array([defect_x, defect_y])
+            r_vec = position - defect_pos
+            r_mag = np.linalg.norm(r_vec)
+
+            if r_mag < 1e-10:  # Avoid division by zero
+                continue
+
+            r_hat = r_vec / r_mag
+
+            # Improved force model with better physics
+            # Exponential decay with distance-dependent strength
+            decay_factor = np.exp(-r_mag / defect_radius)
+
+            # Force magnitude (repulsive if defect_mag > 0, attractive if < 0)
+            force_magnitude = defect_mag * decay_factor / (r_mag + 1e-10)
+
+            # Add short-range repulsion to prevent overlap
+            if r_mag < defect_radius + self.skyrmion_radius:
+                overlap = (defect_radius + self.skyrmion_radius) - r_mag
+                repulsion = (
+                    1e-2 * overlap / (r_mag + 1e-10)
+                )  # Strong short-range repulsion
+                force_magnitude += repulsion
+
+            F_defects += force_magnitude * r_hat
+
+        return F_defects
 
     def _rk4_step(
         self, position: np.ndarray, action: np.ndarray, dt: float
@@ -662,6 +704,7 @@ class SkyrmionBoxEnv(gym.Env):
 
     def _get_observation(self) -> np.ndarray:
         """Get current observation."""
+        obs_keys = list(self.observation_bounds.keys())
         raw_observation = np.asarray(
             [
                 self.position[0],
@@ -680,12 +723,75 @@ class SkyrmionBoxEnv(gym.Env):
         normalised_observation = np.asarray(
             [
                 normalise_observation_unit(
-                    raw_observation[i], key, self.observation_bounds
+                    raw_observation[i], obs_keys[i], self.observation_bounds
                 )
-                for i, key in enumerate(self.observation_bounds)
+                for i in range(len(raw_observation))
             ]
         )
+        if self.include_defect_features:
+            raw_defect_obs, normalised_defect_obs = self._get_defect_observations()
+            normalised_observation = np.concatenate(
+                [normalised_observation, normalised_defect_obs]
+            )
+            raw_observation = np.concatenate([raw_observation, raw_defect_obs])
+
         return normalised_observation
+
+    def _get_defect_observations(self) -> np.ndarray:
+        """Get observations related to nearby defects."""
+        raw_defect_obs, normalised_defect_obs = [], []
+
+        # Option A: Nearest N defects
+        if self.defect_sites:
+            distances = []
+            for defect in self.defect_sites:
+                _, x, y, radius = defect
+                dist = np.linalg.norm(self.position - np.array([x, y]))
+                distances.append((dist, defect))
+
+            # Sort by distance and take nearest 3
+            distances.sort(key=lambda x: x[0])
+            for i in range(min(3, len(distances))):
+                dist, (_, x, y, radius) = distances[i]
+                # Relative position and properties
+                # rel_x = (
+                #     x - self.position[0]
+                # )  # / self.box_width # -- maybe use relative?
+                # rel_y = (
+                #     y - self.position[1]
+                # )  # / self.box_height # -- maybe use relative?
+                defect_obs_ = [x, y, radius]
+                raw_defect_obs.extend(defect_obs_)
+                normalised_defect_obs.extend(
+                    [
+                        normalise_observation_unit(
+                            defect_obs_[0],
+                            "defect_positions_x",
+                            self.observation_bounds,
+                        ),
+                        normalise_observation_unit(
+                            defect_obs_[1],
+                            "defect_positions_y",
+                            self.observation_bounds,
+                        ),
+                        normalise_observation_unit(
+                            defect_obs_[2],
+                            "defect_positions_radius",
+                            self.observation_bounds,
+                        ),
+                    ]
+                )
+
+            # Pad if fewer than 3 defects
+            while (
+                len(raw_defect_obs) < self.max_defect_in_observation * 3
+            ):  # 3 defects * 3 features each
+                raw_defect_obs.extend([0, 0, 0, 0])  # Dummy defect at max distance
+                normalised_defect_obs.extend(
+                    [0, 0, 0, 0]
+                )  # Dummy defect at max distance
+
+        return raw_defect_obs, normalised_defect_obs
 
     def _get_info(self) -> dict[str, Any]:
         """Get additional information."""
@@ -755,6 +861,34 @@ class SkyrmionBoxEnv(gym.Env):
             trace=trace,
             defect_sites=self.defect_sites,
         )
+
+    def _calculate_pathfinding_reward(self) -> float:
+        """Reward for intelligent pathfinding around defects."""
+        if not self.defect_sites:
+            return 0.0
+
+        # Calculate if current position is on a "good" path
+        # This could use A* or potential field methods
+
+        # Simple version: reward for maintaining distance from defects
+        # while still progressing toward target
+        min_defect_distance = float("inf")
+        for _, defect_x, defect_y, defect_radius in self.defect_sites:
+            dist = np.linalg.norm(self.position - np.array([defect_x, defect_y]))
+            safe_distance = defect_radius + self.skyrmion_radius + 0.3
+            min_defect_distance = min(min_defect_distance, dist / safe_distance)
+
+        # Reward for maintaining safe distance (but not too far)
+        if min_defect_distance > 1.0:  # Safe
+            distance_reward = min(
+                2.0, min_defect_distance - 1.0
+            )  # Bonus for being safe
+        else:  # Too close
+            distance_reward = -5.0 * (
+                1.0 - min_defect_distance
+            )  # Penalty for being close
+
+        return distance_reward
 
 
 # Example usage and testing

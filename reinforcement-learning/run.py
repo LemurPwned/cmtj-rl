@@ -9,6 +9,7 @@ import numpy as np
 import utils.configuration as configuration
 import yaml
 from callbacks.skyrmion_callback import SkyrmionTrajectoryCollectionCallback
+from callbacks.skyrmion_mumax_callback import SkyrmionMumaxTrajectoryCollectionCallback
 from callbacks.trajectory_callback import SwitchingTrajectoryCollectionCallback
 from envs.perp_switching_SOT import collect_n_successful_trajectories, plot_trajectories
 from stable_baselines3 import DQN, PPO, SAC, TD3
@@ -119,6 +120,8 @@ def create_env(config: dict):
         )
     elif env_type == "skyrmion_box":
         env_cls, env_kwargs = configuration.configure_skyrmion_box_env(env_config)
+    elif env_type == "skyrmion_box_mumax":
+        env_cls, env_kwargs = configuration.configure_skyrmion_box_env_mumax(env_config)
     else:
         raise ValueError(f"Invalid environment type: {env_type}")
     for k in ("int_time", "sim_time", "delay_time", "per_sample_time"):
@@ -225,6 +228,12 @@ def run_experiment(args):
         )
     elif config_save_cpy["env"]["type"] == "skyrmion_box":
         extra_callback = SkyrmionTrajectoryCollectionCallback(
+            run_id=run.id,
+            collect_freq=eval_cfg["eval_freq"],
+            n_trajectories=1,
+        )
+    elif config_save_cpy["env"]["type"] == "skyrmion_box_mumax":
+        extra_callback = SkyrmionMumaxTrajectoryCollectionCallback(
             run_id=run.id,
             collect_freq=eval_cfg["eval_freq"],
             n_trajectories=1,

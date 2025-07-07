@@ -8,6 +8,7 @@ from envs.sensor_env import SensorEnv
 from envs.sensor_toy import ToySensorEnv
 from envs.single_oscillator import SingleOscillatorEnv
 from envs.skyrmion_box_env import SkyrmionBoxEnv
+from envs.skyrmion_box_env_mumax import SkyrmionBoxEnvMicormag
 from envs.sto_env import STOEnv
 from envs.toy_env import ToyEnv
 from envs.trajectory_env import TrajectoryEnv
@@ -233,3 +234,12 @@ def configure_skyrmion_box_env(env_config: dict):
         "spin_hall_angle": 0.35,
     }
     return SkyrmionBoxEnv, init_config | env_config
+
+
+def configure_skyrmion_box_env_mumax(env_config: dict):
+    init_config = {
+        "max_steps": 500,
+        "gilbert_damping": 0.035,
+        "spin_hall_angle": 0.35,
+    }
+    return SkyrmionBoxEnvMicormag, init_config | env_config
