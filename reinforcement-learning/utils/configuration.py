@@ -240,6 +240,5 @@ def configure_skyrmion_box_env_mumax(env_config: dict):
     init_config = {
         "max_steps": 500,
         "gilbert_damping": 0.035,
-        "spin_hall_angle": 0.35,
     }
     return SkyrmionBoxEnvMicormag, init_config | env_config

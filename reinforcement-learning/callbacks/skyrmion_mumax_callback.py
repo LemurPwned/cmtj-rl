@@ -64,16 +64,28 @@ class SkyrmionMumaxTrajectoryCollectionCallback(BaseCallback):
                             trajectory = info[0]["trajectory"]
                             mz_frames = info[0]["mz_frames"]
                             target_position = info[0]["target_position"]
+                            cell_size = info[0]["cell_size"]
                             uuid_ = uuid.uuid4()
+                            reason = info[0]["terminal_reason"]
+                            start_pos = info[0]["starting_position"]
                             path = f"skyrmion_box_plot_{uuid_}.gif"
                             r = from_fields_and_trajectory(
                                 mz_frames=mz_frames,
                                 trajectory=trajectory,
                                 save_path=path,
                                 target_position=target_position,
+                                cell_size=cell_size,
+                                reason=reason,
                             )
                             if r:
-                                wandb.log({"skyrmion_box_plot": wandb.Video(path)})
+                                wandb.log(
+                                    {
+                                        "skyrmion_box_plot": wandb.Video(
+                                            path,
+                                            caption=f"Reason: {reason}. Staring pos: {start_pos}",
+                                        )
+                                    }
+                                )
                                 os.remove(path)
                                 print(f"Done: after {c} steps")
                             break

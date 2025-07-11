@@ -16,7 +16,6 @@ env:
   type: skyrmion_box_mumax
   max_steps: 100
   gilbert_damping: 0.035
-  spin_hall_angle: 0.35
 
 
 evaluation:

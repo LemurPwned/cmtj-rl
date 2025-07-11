@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import copy
 import os
+import shutil
 import textwrap
+import time
 import uuid
 from typing import Any
 
@@ -19,6 +21,18 @@ except ModuleNotFoundError:
 import wandb
 
 
+def _grid_from_position(position: np.ndarray, cell_size: float) -> tuple[int, int]:
+    x, y = position
+
+    # Reverse the conversion from _position_from_fields
+    # Original: x = (x_indices * cell_size) + cell_size / 2
+    # Inverse: x_indices = (x - cell_size / 2) / cell_size
+    x_indices = int((x - cell_size / 2) / cell_size)
+    y_indices = int((y - cell_size / 2) / cell_size)
+
+    return x_indices, y_indices
+
+
 def from_fields_and_trajectory(
     mz_frames: np.ndarray,
     trajectory: list[tuple[float, float]],
@@ -26,6 +40,8 @@ def from_fields_and_trajectory(
     interval=300,
     figsize=(10, 8),
     target_position: tuple[float, float] = None,
+    cell_size: float = 2e-9,
+    reason: str = "",
 ):
     """
     Create an animation of the skyrmion mz component evolution
@@ -54,8 +70,11 @@ def from_fields_and_trajectory(
         # extent=[0, 128, 0, 128],
         animated=True,
     )
-    if isinstance(trajectory, list):
-        trajectory = np.asarray(trajectory)
+    if target_position is not None:
+        grid_x, grid_y = _grid_from_position(target_position, cell_size)
+        target_position = [grid_x, grid_y]
+    trajectory = np.asarray([_grid_from_position(t, cell_size) for t in trajectory])
+    # print(trajectory)
     ax.scatter(
         trajectory[:, 0],
         trajectory[:, 1],
@@ -64,7 +83,7 @@ def from_fields_and_trajectory(
         s=100,
         alpha=0.5,
     )
-    if target_position:
+    if target_position is not None:
         ax.scatter(
             target_position[0],
             target_position[1],
@@ -74,7 +93,13 @@ def from_fields_and_trajectory(
         )
     ax.set_xlabel("x (cells)")
     ax.set_ylabel("y (cells)")
-    ax.set_title("Skyrmion Evolution - mz Component")
+    title = f"Reason: {reason}"
+    if target_position is not None:
+        title += f"\nTarget: {target_position}"
+    if trajectory is not None:
+        start_position = trajectory[0]
+        title += f"\nStart: ({start_position})"
+    ax.set_title(title)
 
     # Add colorbar
     cbar = plt.colorbar(im, ax=ax, shrink=0.8)
@@ -205,7 +230,7 @@ class SkyrmionBoxEnvMicormag(gym.Env):
     def __init__(
         self,
         max_steps: int = 300,
-        target_tolerance: float = 0.5,
+        target_tolerance: float = 5e-9,
         # Mumax3 parameters
         # Material parameters (updated to match example)
         saturation_magnetization: float = 580e3,  # A/m
@@ -213,11 +238,12 @@ class SkyrmionBoxEnvMicormag(gym.Env):
         dmi_constant: float = 3.0e-3,  # J/m²
         gilbert_damping: float = 0.1,
         uniaxial_anisotropy: float = 0.8e6,  # J/m³
-        spin_hall_angle: float = 0.1,
         current_density_scale: float = 2e11,  # A/m²
         # Environment parameters
         no_defects: int = 0,
-        skyrmion_radius: float = 0.2,  # μm
+        time_step: float = 0.3e-9,
+        grid_size: int = 64,
+        cell_size: float = 2e-9,
         dry: bool = False,
     ):
         super().__init__()
@@ -226,10 +252,9 @@ class SkyrmionBoxEnvMicormag(gym.Env):
         # Environment parameters
 
         self.max_steps = max_steps
-        self.target_tolerance = target_tolerance * 1e-9
+        self.target_tolerance = target_tolerance
         self.no_defects = no_defects
         self.defect_sites = []
-        self.skyrmion_radius = skyrmion_radius
 
         # Material parameters
         self.M_s = saturation_magnetization
@@ -237,12 +262,11 @@ class SkyrmionBoxEnvMicormag(gym.Env):
         self.D = dmi_constant
         self.alpha = gilbert_damping
         self.Ku1 = uniaxial_anisotropy
-        self.theta_SH = spin_hall_angle
         self.j_scale = current_density_scale
 
-        self.step_time = 0.1e-9
-        self.grid_size = 64
-        self.cell_size = 2e-9
+        self.step_time = time_step
+        self.grid_size = grid_size
+        self.cell_size = cell_size
         self.grid_params = textwrap.dedent(
             f"""
         SetGridSize({self.grid_size}, {self.grid_size}, 1)
@@ -286,11 +310,11 @@ class SkyrmionBoxEnvMicormag(gym.Env):
                 "min": 0,
                 "max": self.universe_side,
             },
-            "current_x": {
+            "direction": {
                 "min": -1,
                 "max": 1,
             },
-            "current_y": {
+            "current": {
                 "min": -1,
                 "max": 1,
             },
@@ -312,6 +336,9 @@ class SkyrmionBoxEnvMicormag(gym.Env):
         self.terminal_reason = ""
         self.is_success = False
 
+        # Add state file tracking
+        self.current_state_file = "m_initial.ovf"
+
         if not dry:
             wandb.init(
                 project="Skyrmion Box Mumax",
@@ -327,7 +354,6 @@ class SkyrmionBoxEnvMicormag(gym.Env):
                     "D": self.D,
                     "Ku1": self.Ku1,
                     "alpha": self.alpha,
-                    "theta_SH": self.theta_SH,
                     "j_scale": self.j_scale,
                     "step_time": self.step_time,
                     "universe_side": self.universe_side,
@@ -340,8 +366,8 @@ class SkyrmionBoxEnvMicormag(gym.Env):
         if step == 0:
             # Initial setup script based on the provided example
             x, y = self.starting_position
-            offset_x = self.cell_size * (self.grid_size / 2)
-            offset_y = self.cell_size * (self.grid_size / 2)
+            offset_x = self.universe_side / 2
+            offset_y = self.universe_side / 2
             mumax_x, mumax_y = x - offset_x, y - offset_y
             script = f"""
 {self.grid_params.strip()}
@@ -362,25 +388,23 @@ SaveAs(m, "m_initial.ovf")
         else:
             # Simulation step script with current application
             # assume current direction is along the axis that's largest in magnitude
-            if abs(self.current_action[0]) > abs(self.current_action[1]):
+            if self.current_action[0] > 0:
                 p_x = 1
                 p_y = 0
             else:
                 p_x = 0
                 p_y = 1
-            j_magnitude = (
-                self.current_action[0] * self.j_scale
-                if abs(self.current_action[0]) > abs(self.current_action[1])
-                else self.current_action[1] * self.j_scale
-            )
+
+            j_magnitude = self.current_action[1] * self.j_scale
+            # print(f"{j_magnitude/1e11=}, {p_x=}, {p_y=}, {self.current_action=}")
             script = f"""
 {self.grid_params.strip()}
 
 // Material parameters (must match minimization)
 {self.material_params.strip()}
 
-// Load minimized state
-m.LoadFile("skyrmion_minimize.out/m_initial.ovf")
+// Load previous state
+m.LoadFile("skyrmion_minimize.out/{self.current_state_file}")
 
 // Define SOT constants for dynamics
 SOTxi := -2.0
@@ -395,26 +419,53 @@ J = vector(0, 0, {j_magnitude})
 
 // Run dynamics simulation
 run({self.step_time})
-SaveAs(m.Comp(2), "m_step.ovf")
+SaveAs(m, "m_step.ovf")
 """
         # for i, line in enumerate(script.split('\n'), 1):
         #    print(f"{i:3d}: {line}")
         return script
+
+    def _preserve_state_file(self, step: int):
+        """Move the output state file to preserve it for next step."""
+        if step == 0:
+            # Initial step, file is already in the right place
+            return
+
+        # Move m_step.ovf from skyrmion_steps.out to skyrmion_minimize.out
+        source_file = "skyrmion_steps.out/m_step.ovf"
+        target_file = f"skyrmion_minimize.out/m_step_{step}.ovf"
+
+        if os.path.exists(source_file):
+            # Ensure the target directory exists
+            os.makedirs("skyrmion_minimize.out", exist_ok=True)
+            shutil.copy2(source_file, target_file)
+
+            # Update current state file for next iteration
+            self.current_state_file = f"m_step_{step}.ovf"
 
     def _run_mumax_simulation(self, step: int = 0) -> bool:
         """Run mumax3 simulation for one step."""
         try:
             # Create simulation script
             # print(f"Running mumax3 simulation for step {step}")
+            start = time.time()
             script = self._create_mumax_script(step)
             if step == 0:
                 fields = run_mumax3(script, "skyrmion_minimize")
                 if not len(fields):
                     raise RuntimeError("Failed to run mumax3 simulation")
+                # For step 0, the file is already in the right place
                 return fields
+
             fields = run_mumax3(script, "skyrmion_steps", verbose=False)
+            end = time.time()
+            # print(f"Simulation time: {end - start} seconds")
             if not len(fields):
                 raise RuntimeError("Failed to run mumax3 simulation")
+
+            # Preserve the state file for next iteration
+            self._preserve_state_file(step)
+
             return fields
 
         except Exception as e:
@@ -426,11 +477,11 @@ SaveAs(m.Comp(2), "m_step.ovf")
         keys = list(fields.keys())
         assert len(keys) == 1, f"Expected 1 key, got {keys}"
         key = keys[0]
-        mz = fields[key][0, 0, ...]
+        mz = fields[key][2, 0, ...]
         x_indices, y_indices = np.unravel_index(np.argmax(mz), mz.shape)
         x, y = (
-            x_indices * self.cell_size,
-            y_indices * self.cell_size,
+            (x_indices * self.cell_size) + self.cell_size / 2,
+            (y_indices * self.cell_size) + self.cell_size / 2,
         )
         return np.array([x, y])
 
@@ -440,15 +491,18 @@ SaveAs(m.Comp(2), "m_step.ovf")
         """Reset the environment to initial state."""
         super().reset(seed=seed)
 
+        # Reset state file tracking
+        self.current_state_file = "m_initial.ovf"
+
         # Random initial position (avoiding edges)
         margin = self.target_tolerance
-        self.position = np.array(
+        self.starting_position = np.array(
             [
                 self.np_random.uniform(margin, self.universe_side - margin),
                 self.np_random.uniform(margin, self.universe_side - margin),
             ]
         )
-
+        self.position = self.starting_position.copy()
         # Random target position
         max_attempts = 100
         attempts = 0
@@ -541,7 +595,8 @@ SaveAs(m.Comp(2), "m_step.ovf")
             return observation, reward, done, truncated, info
 
         self.position = self._position_from_fields(fields)
-        self.mz_frames.append(fields[list(fields.keys())[0]][0, 0, ...])
+        # shape of fields is (m_components, time, grid_x, grid_y)
+        self.mz_frames.append(fields[list(fields.keys())[0]][2, 0, ...])
         # Store trajectory
         self.v_x = self.position[0] - self.trajectory[-1][0]
         self.v_y = self.position[1] - self.trajectory[-1][1]
@@ -561,9 +616,9 @@ SaveAs(m.Comp(2), "m_step.ovf")
             wandb.log(
                 {
                     "distance_to_target": info["distance_to_target"],
-                    "j_x": self.current_action[0],
-                    "j_y": self.current_action[1],
-                    "j_mag": np.linalg.norm(self.current_action),
+                    "j_direction": self.current_action[0],
+                    "j": self.current_action[1],
+                    "j_magnitude": self.current_action[1] * self.j_scale,
                 }
             )
 
@@ -577,10 +632,11 @@ SaveAs(m.Comp(2), "m_step.ovf")
         )
 
         if done:
-            info["trajectory"] = self.trajectory
+            info["trajectory"] = np.asarray(self.trajectory)
             info["mz_frames"] = self.mz_frames
             info["defects"] = self.defect_sites
             info["target_position"] = self.target_position
+            info["starting_position"] = self.starting_position
 
         return normalised_observation, reward, done, info
 
@@ -598,7 +654,7 @@ SaveAs(m.Comp(2), "m_step.ovf")
 
         # Penalty for being near edges
         edge_penalty = 0.0
-        margin = 0.5 * 1e-9
+        margin = self.cell_size * 3
         if (
             self.position[0] < margin
             or self.position[0] > self.universe_side - margin
@@ -608,7 +664,7 @@ SaveAs(m.Comp(2), "m_step.ovf")
             edge_penalty = -1.0
 
         # Small penalty for high current
-        current_penalty = -0.01 * np.linalg.norm(self.current_action)
+        current_penalty = -0.01 * np.abs(self.current_action[1])
 
         # Time penalty
         time_penalty = -0.01
@@ -680,6 +736,13 @@ SaveAs(m.Comp(2), "m_step.ovf")
             "success": np.linalg.norm(self.position - self.target_position)
             <= self.target_tolerance,
             "position": self.position.copy(),
+            "cell_size": self.cell_size,
+            "grid_size": self.grid_size,
+            "M_s": self.M_s,
+            "A_ex": self.A_ex,
+            "D": self.D,
+            "Ku1": self.Ku1,
+            "alpha": self.alpha,
         }
 
     def render(self, mode="rgb_array"):
