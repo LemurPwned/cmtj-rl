@@ -208,7 +208,7 @@ class SkyrmionBoxEnv(gym.Env):
         no_defects: int = 0,
         skyrmion_radius: float = 0.2,  # μm
         dry: bool = False,
-        include_defect_features: bool = True,
+        include_defect_features: bool = False,
         integration_method: Literal["euler", "rk4"] = "rk4",  # "euler" or "rk4"
     ):
         super().__init__()
@@ -252,8 +252,8 @@ class SkyrmionBoxEnv(gym.Env):
             "box_height": {"min": 0, "max": box_height},
             "v_x": {"min": -1e6 * box_width, "max": 1e6 * box_width},
             "v_y": {"min": -1e6 * box_height, "max": 1e6 * box_height},
-            "j_x": {"min": -1, "max": 1},
-            "j_y": {"min": -1, "max": 1},
+            "j_direction": {"min": -1, "max": 1},
+            "j_scale": {"min": -1, "max": 1},
         }
         self.min_defect_radius = 0.3
         self.max_defect_radius = box_width // 5
@@ -469,7 +469,14 @@ class SkyrmionBoxEnv(gym.Env):
             velocity: Velocity [v_x, v_y] in μm/s
         """
         # Convert normalized action to current density (A/m²)
-        j = action * self.j_scale  # [j_x, j_y]
+        j_direction, j_val = action
+        # j = action * self.j_scale  # [j_x, j_y]
+        j_components = [0, 0]
+        if j_direction > 0.5:
+            j_components = [j_val, 0]
+        elif j_direction < 0:
+            j_components = [0, j_val]
+        j = np.asarray(j_components) * self.j_scale
 
         # Force from spin orbit torque: F = (ℏ θ_SH j) / (2e M_s t)
         F = (self.hbar * self.theta_SH * j) / (2 * self.e * self.M_s * self.t)
@@ -606,8 +613,8 @@ class SkyrmionBoxEnv(gym.Env):
                 {
                     "distance_to_target": info["distance_to_target"],
                     "velocity_magnitude": np.linalg.norm(self.velocity),
-                    "j_x": self.current_action[0],
-                    "j_y": self.current_action[1],
+                    "j_direction": self.current_action[0],
+                    "j_scale": self.current_action[1],
                     "j_mag": np.linalg.norm(self.current_action),
                 }
             )
@@ -648,8 +655,8 @@ class SkyrmionBoxEnv(gym.Env):
         ):
             edge_penalty = -1.0
 
-        # Small penalty for high current (energy efficiency)
-        current_penalty = -0.01 * np.linalg.norm(self.current_action)
+        # Small penalty for high current (energy efficiency) -- only on jscale, not direction
+        current_penalty = -0.01 * self.current_action[1] ** 2
 
         # Time penalty (encourage faster completion)
         time_penalty = -0.01

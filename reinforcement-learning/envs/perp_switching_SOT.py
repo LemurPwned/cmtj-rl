@@ -19,7 +19,11 @@ DK = 0.25
 TFM_BOUND = {"min": 1e-9, "max": 1.5e-9}
 
 
-def plot_trajectories(trajectories, alpha=0.01):
+def plot_trajectories(
+    trajectories: list[dict],
+    alpha: float = 0.01,
+    plot_difference: bool = True,
+):
     """Plot the successful trajectories on 2 or 3 separate plots with zoomed insets"""
     import matplotlib.pyplot as plt
     import scienceplots  # noqa: F401
@@ -27,9 +31,18 @@ def plot_trajectories(trajectories, alpha=0.01):
     with plt.style.context(["science", "nature"]):
         # Check if voltage data is present in any trajectory
         has_voltage = any("V" in traj for traj in trajectories)
+        # Check if ref_mz data is present in any trajectory
+        has_ref_mz = any("ref_mz" in traj for traj in trajectories)
 
         # Determine number of columns and figure size
-        num_cols = 3 if has_voltage else 2
+        num_cols = 2  # Base: mz and j
+        if has_voltage:
+            num_cols += 1
+        if has_ref_mz:
+            num_cols += 1
+        if plot_difference:
+            num_cols += 1
+
         w, h = plt.figaspect(1 / num_cols)
         fig, axes = plt.subplots(1, num_cols, figsize=(w, h), dpi=300)
 
@@ -40,7 +53,7 @@ def plot_trajectories(trajectories, alpha=0.01):
         # Define the plots data
         plot_configs = [
             {"data_key": "mz", "ylabel": "$m_z$", "ylim": [-1.1, 1.1]},
-            {"data_key": "j", "ylabel": "$j$ $(\\mathrm{TA/m^2})$", "ylim": None},
+            {"data_key": "j", "ylabel": r"$j$ $(\mathrm{TA/m^2})$", "ylim": None},
         ]
 
         # Add voltage configuration if voltage data is present
@@ -48,8 +61,26 @@ def plot_trajectories(trajectories, alpha=0.01):
             plot_configs.append(
                 {
                     "data_key": "V",
-                    "ylabel": "$\\mathrm{V}$ $(\\mathrm{V})$",
+                    "ylabel": r"$\mathrm{V}$ $(\mathrm{V})$",
                     "ylim": None,
+                }
+            )
+
+        # Add ref_mz configuration if ref_mz data is present
+        if has_ref_mz:
+            plot_configs.append(
+                {
+                    "data_key": "ref_mz",
+                    "ylabel": r"$m_z^{\mathrm{ref}}$",
+                    "ylim": [-1.1, 1.1],
+                }
+            )
+        if plot_difference:
+            plot_configs.append(
+                {
+                    "data_key": "vcma_diff",
+                    "ylabel": "$m_z^{\\mathrm{ref}} - m_z$",
+                    "ylim": [-1.1, 1.1],
                 }
             )
 
@@ -78,6 +109,17 @@ def plot_trajectories(trajectories, alpha=0.01):
                 elif config["data_key"] == "V":
                     if "V" in traj:
                         data = np.array(traj["V"])
+                    else:
+                        continue
+                elif config["data_key"] == "ref_mz":
+                    if "ref_mz" in traj:
+                        data = np.array(traj["ref_mz"])
+                    else:
+                        continue
+
+                elif config["data_key"] == "vcma_diff":
+                    if "ref_mz" in traj:
+                        data = np.array(traj["ref_mz"]) - np.array(traj["mz"])
                     else:
                         continue
 
@@ -111,8 +153,13 @@ def plot_trajectories(trajectories, alpha=0.01):
         xpos = 0.07
         ypos_left = 0.89
         fontsize = 14
-        subplot_labels = ["a)", "b)", "c)"]
-
+        subplot_labels = ["a)", "b)"]
+        if has_voltage:
+            subplot_labels.append("c)")
+        if has_ref_mz:
+            subplot_labels.append("d)")
+        if plot_difference:
+            subplot_labels.append("e)")
         for i in range(num_cols):
             axes[i].text(
                 xpos,
@@ -440,6 +487,7 @@ class PerpSwitchingSOTEnv(gym.Env):
         device_type: Literal["SOT", "STT"] = "SOT",
         run_mode: Literal["full", "shortened"] = "full",
         dry: bool = False,
+        success_threshold: float = 0.05,
         use_small_obs_space: bool = False,
     ):
         self.dry = dry
@@ -528,7 +576,7 @@ class PerpSwitchingSOTEnv(gym.Env):
         self.use_reference_device = True if self.use_vcma else False
         self.reference_device = None
         self.reference_tracker = ObservationTrackerVector()
-        self.success_threshold = 0.05
+        self.success_threshold = success_threshold
         self.terminal_condition = (
             self.terminal_condition_eval
             if self.run_mode == "full"
@@ -555,6 +603,7 @@ class PerpSwitchingSOTEnv(gym.Env):
                     "mode": self.run_mode,
                     "use_vcma": self.use_vcma,
                     "device_type": self.device_type,
+                    "success_threshold": self.success_threshold,
                 },
                 save_code=True,
                 # settings=wandb.Settings(code_dir=os.path.abspath(__file__))
@@ -598,7 +647,7 @@ class PerpSwitchingSOTEnv(gym.Env):
         if abs(abs(j_exponent) - self.j_log10_offset) < 0.05:
             j_exponent = 0
         if self.use_vcma:
-            self.K_vcma = self.Ku * (1 + self.V * DK)
+            self.K_vcma = self.Ku * (1 + (self.V * DK))
         else:
             self.K_vcma = self.Ku
             self.V = 0.0
@@ -639,9 +688,9 @@ class PerpSwitchingSOTEnv(gym.Env):
         achieved = mz
         dV = self.V - self.prev_V if self.use_vcma else 0
 
-        energy_penalty = -self.reward_weights.energy_penalty * np.abs(j_exponent) ** 2
+        energy_penalty = -self.reward_weights.energy_penalty * (np.abs(j_exponent))
         if self.use_vcma:
-            energy_penalty -= self.reward_weights.energy_penalty * (self.V**2)
+            energy_penalty -= self.reward_weights.energy_penalty * (dV**2)
 
         done, truncated, terminal_reward, mz_final = self.terminal_condition()
 
@@ -728,6 +777,28 @@ class PerpSwitchingSOTEnv(gym.Env):
             },
         )
 
+    def _run_eval_simulation(self, baseline_k: float, relax_time: float = 1.5e-9):
+        log = self.device_simulation(
+            self.device,
+            0,
+            baseline_k,
+            per_sample_time=relax_time,
+            int_time=self.int_time,
+        )
+        eval_log_reference = None
+        if self.use_reference_device:
+            ref_log = self.device_simulation(
+                self.reference_device,
+                0,
+                baseline_k,
+                per_sample_time=relax_time,
+                int_time=self.int_time,
+            )
+            eval_log_reference = ref_log["layer_0_mz"]
+        eval_log = log["layer_0_mz"]
+        eval_log_time = np.asarray(log["time"]) * 1e9
+        return eval_log, eval_log_time, eval_log_reference
+
     def terminal_condition_eval(self) -> tuple[bool, bool, float, float]:
         """
         This function relaxes the magnetisation with the 0 controls for a period of time
@@ -744,28 +815,14 @@ class PerpSwitchingSOTEnv(gym.Env):
         reward = 0
         if self.energy_tracker.iterations < self.max_steps:
             return False, False, 0, None
-        relax_time = 1.5e-9
-        log = self.device_simulation(
-            self.device,
-            0,
-            self.Ku,
-            per_sample_time=relax_time,  # relax for 5 ns
-            int_time=self.int_time,
+        eval_log, eval_log_time, eval_log_reference = self._run_eval_simulation(
+            self.Ku, relax_time=1.5e-9
         )
-        if self.use_reference_device:
-            ref_log = self.device_simulation(
-                self.reference_device,
-                0,
-                self.Ku,
-                per_sample_time=relax_time,  # relax for 5 ns
-                int_time=self.int_time,
-            )
-            self.eval_log_reference = ref_log["layer_0_mz"]
-        self.eval_log = log["layer_0_mz"]
-        self.eval_log_time = np.asarray(log["time"]) * 1e9
-        mz_final = np.mean(self.eval_log[-100:])
+        self.eval_log = eval_log
+        self.eval_log_time = eval_log_time
+        self.eval_log_reference = eval_log_reference
+        mz_final = np.mean(eval_log[-100:])
         # print(f"mz_final: {mz_final}")
-
         if np.abs(mz_final - self.target_condition.z) <= self.success_threshold:
             done = True
             reward = self.reward_weights.win_reward
@@ -797,29 +854,19 @@ class PerpSwitchingSOTEnv(gym.Env):
             # default
             reward = self.reward_weights.win_reward
 
-            relax_time = 1.5e-9
             saved_mag = self.device.getLayerMagnetisation("layer_0")
-            log = self.device_simulation(
-                self.device,
-                0,
-                self.Ku,  # non-vcma control
-                per_sample_time=relax_time,  # relax for 5 ns
-                int_time=self.int_time,
+            saved_mag_ref = (
+                self.reference_device.getLayerMagnetisation("layer_0")
+                if self.use_reference_device
+                else None
             )
-            saved_mag_ref = None
-            if self.use_reference_device:
-                saved_mag_ref = self.reference_device.getLayerMagnetisation("layer_0")
-                ref_log = self.device_simulation(
-                    self.reference_device,
-                    0,
-                    self.Ku,
-                    per_sample_time=relax_time,  # relax for 5 ns
-                    int_time=self.int_time,
-                )
-                self.eval_log_reference = ref_log["layer_0_mz"]
-            self.eval_log = log["layer_0_mz"]
-            self.eval_log_time = np.asarray(log["time"]) * 1e9
-            mz_final = np.mean(self.eval_log[-100:])
+            eval_log, eval_log_time, eval_log_reference = self._run_eval_simulation(
+                self.Ku, relax_time=1.5e-9
+            )
+            self.eval_log = eval_log
+            self.eval_log_time = eval_log_time
+            self.eval_log_reference = eval_log_reference
+            mz_final = np.mean(eval_log[-100:])
             # remember to restore the magnetisation and the anisotropy driver
             self.device.setLayerAnisotropyDriver("layer_0", constantDriver(self.K_vcma))
             self.device.setLayerMagnetisation("layer_0", saved_mag)
@@ -899,18 +946,18 @@ class PerpSwitchingSOTEnv(gym.Env):
             v = v[0]
         if self.use_reference_device:
             log, ref_log = self.run_simulation(j, k)
-            mx, my, mz = (
+            ref_mx, ref_my, ref_mz = (
                 ref_log["layer_0_mx"],
                 ref_log["layer_0_my"],
                 ref_log["layer_0_mz"],
             )
             last_n = 100
-            mx, my, mz = (
-                np.asarray(mx)[-last_n:].mean(),
-                np.asarray(my)[-last_n:].mean(),
-                np.asarray(mz)[-last_n:].mean(),
+            ref_mx, ref_my, ref_mz = (
+                np.asarray(ref_mx)[-last_n:].mean(),
+                np.asarray(ref_my)[-last_n:].mean(),
+                np.asarray(ref_mz)[-last_n:].mean(),
             )
-            self.reference_tracker.add_observation(mx, my, mz, self.Ku, 0)
+            self.reference_tracker.add_observation(ref_mx, ref_my, ref_mz, self.Ku, 0)
         else:
             log = self.run_simulation(j, k)
         return self.get_observations(log, j_exponent=j_exponent, v=v, k=k)
@@ -973,7 +1020,7 @@ class PerpSwitchingSOTEnv(gym.Env):
                 self.observation_tracker.mz_list.copy()
             )  # Make a copy to avoid modifying original
             tm = full_time[: len(mz_list)].tolist()  # Convert to list for extending
-            if self.run_mode == "full" and hasattr(self, "eval_log"):
+            if hasattr(self, "eval_log"):
                 mz_list.extend(self.eval_log)
                 eval_log_corrected = self.eval_log_time + tm[-1]
                 tm.extend(eval_log_corrected.tolist())
@@ -1031,15 +1078,19 @@ class PerpSwitchingSOTEnv(gym.Env):
                 # Plot for reference device
                 ref_mz_list = self.reference_tracker.mz_list.copy()
                 ref_tm = full_time[: len(ref_mz_list)].tolist()
-                if self.run_mode == "full" and hasattr(self, "eval_log_reference"):
+                if hasattr(self, "eval_log_reference"):
                     ref_mz_list.extend(self.eval_log_reference)
                     # we need to add the last ref_tm to the eval_log_time
                     eval_log_corrected = self.eval_log_time + ref_tm[-1]
                     ref_tm.extend(eval_log_corrected.tolist())
                 ref_mz_list = np.asarray(ref_mz_list)
 
+                mz_diff = ref_mz_list - mz_list
                 # Use ref_tm here instead of tm
                 ax2.plot(ref_tm, ref_mz_list, "-", color="crimson", linewidth=2)
+                ax2.plot(
+                    ref_tm, mz_diff, "-", color="blue", linewidth=2, label="mz_diff"
+                )
                 ax2.plot(
                     ref_tm[-1],
                     ref_mz_list[-1],

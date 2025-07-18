@@ -20,6 +20,13 @@ except ModuleNotFoundError:
 
 import wandb
 
+"""
+Units of position
+
+- position --> grid 2 cells , [0, universe_side]
+
+"""
+
 
 def _grid_from_position(position: np.ndarray, cell_size: float) -> tuple[int, int]:
     x, y = position
@@ -31,6 +38,19 @@ def _grid_from_position(position: np.ndarray, cell_size: float) -> tuple[int, in
     y_indices = int((y - cell_size / 2) / cell_size)
 
     return x_indices, y_indices
+
+
+def _position_from_fields(fields, cell_size):
+    keys = list(fields.keys())
+    assert len(keys) == 1, f"Expected 1 key, got {keys}"
+    key = keys[0]
+    mz = fields[key][2, 0, ...]
+    x_indices, y_indices = np.unravel_index(np.argmax(mz), mz.shape)
+    x, y = (
+        (x_indices * cell_size) + cell_size / 2,
+        (y_indices * cell_size) + cell_size / 2,
+    )
+    return np.array([x, y])
 
 
 def from_fields_and_trajectory(
@@ -62,7 +82,7 @@ def from_fields_and_trajectory(
 
     # Create the initial image
     im = ax.imshow(
-        mz_frames[0].T,  # Transpose for proper orientation
+        mz_frames[0].T,
         cmap="RdBu_r",
         vmin=-1,
         vmax=1,
@@ -70,6 +90,30 @@ def from_fields_and_trajectory(
         # extent=[0, 128, 0, 128],
         animated=True,
     )
+
+    grid_height, grid_width = mz_frames[0].shape
+
+    # Draw border one cell away from edges
+    border_margin = 1  # One cell size away from edge
+    border_x_min = border_margin
+    border_x_max = grid_width - border_margin - 1
+    border_y_min = border_margin
+    border_y_max = grid_height - border_margin - 1
+
+    # Draw the border rectangle
+    from matplotlib.patches import Rectangle
+
+    border_rect = Rectangle(
+        (border_x_min, border_y_min),
+        border_x_max - border_x_min,
+        border_y_max - border_y_min,
+        linewidth=2,
+        edgecolor="red",
+        facecolor="none",
+        alpha=0.8,
+    )
+    ax.add_patch(border_rect)
+
     if target_position is not None:
         grid_x, grid_y = _grid_from_position(target_position, cell_size)
         target_position = [grid_x, grid_y]
@@ -459,6 +503,7 @@ SaveAs(m, "m_step.ovf")
 
             fields = run_mumax3(script, "skyrmion_steps", verbose=False)
             end = time.time()
+            _ = end - start
             # print(f"Simulation time: {end - start} seconds")
             if not len(fields):
                 raise RuntimeError("Failed to run mumax3 simulation")
@@ -472,18 +517,6 @@ SaveAs(m, "m_step.ovf")
             print(script)
             print(f"Simulation error: {e}")
             return None
-
-    def _position_from_fields(self, fields):
-        keys = list(fields.keys())
-        assert len(keys) == 1, f"Expected 1 key, got {keys}"
-        key = keys[0]
-        mz = fields[key][2, 0, ...]
-        x_indices, y_indices = np.unravel_index(np.argmax(mz), mz.shape)
-        x, y = (
-            (x_indices * self.cell_size) + self.cell_size / 2,
-            (y_indices * self.cell_size) + self.cell_size / 2,
-        )
-        return np.array([x, y])
 
     def reset(
         self, seed: int | None = None, options: dict | None = None
@@ -560,7 +593,7 @@ SaveAs(m, "m_step.ovf")
             raise RuntimeError("Failed to initialize mumax3 simulation")
 
         # a position is stored in the fields
-        self.position = self._position_from_fields(fields)
+        self.position = _position_from_fields(fields, self.cell_size)
         # Store initial state
         self.trajectory.append(copy.deepcopy(self.position))
 
@@ -594,7 +627,7 @@ SaveAs(m, "m_step.ovf")
             )
             return observation, reward, done, truncated, info
 
-        self.position = self._position_from_fields(fields)
+        self.position = _position_from_fields(fields, self.cell_size)
         # shape of fields is (m_components, time, grid_x, grid_y)
         self.mz_frames.append(fields[list(fields.keys())[0]][2, 0, ...])
         # Store trajectory
@@ -687,10 +720,10 @@ SaveAs(m, "m_step.ovf")
 
         # Failure: out of bounds
         elif (
-            self.position[0] < 0
-            or self.position[0] > self.universe_side
-            or self.position[1] < 0
-            or self.position[1] > self.universe_side
+            self.position[0] < self.cell_size
+            or self.position[0] > (self.universe_side - self.cell_size)
+            or self.position[1] < self.cell_size
+            or self.position[1] > (self.universe_side - self.cell_size)
         ):
             self.terminal_reason = "out_of_bounds"
             done, truncated = True, True
