@@ -5,7 +5,7 @@ from typing import Dict, List
 
 import gym
 import numpy as np
-from cmtj import CVector, Junction, Layer, ScalarDriver
+from cmtj import AxialDriver, CVector, Junction, Layer, ScalarDriver
 from cmtj.utils import FieldScan
 from tqdm import tqdm
 from utils.env_utils import normalise_observation

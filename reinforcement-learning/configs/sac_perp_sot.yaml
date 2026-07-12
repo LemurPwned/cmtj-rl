@@ -21,6 +21,7 @@ net:
 #   # per_sample_time: 1.0e-12 # 50 steps --> 1e-13 for 50 and 1e-14 --> 1.5ns
 #   type: sot_switching
 #   use_vcma: True
+#   dry: True
 #   device_type: SOT
 #   # run_mode: full
 #   run_mode: shortened
@@ -37,6 +38,7 @@ env:
   # per_sample_time: 1.0e-12 # 50 steps --> 1e-13 for 50 and 1e-14 --> 1.5ns
   type: sot_switching
   use_vcma: True
+  dry: True
   device_type: STT
   run_mode: full
   j_log10_offset: 11

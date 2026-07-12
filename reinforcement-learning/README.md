@@ -26,9 +26,16 @@ In the `config` folder you can find the configuration file for the a couple of d
 
 Available environments are:
 
-- `single` -- single CMTJ oscillator
-- `cims` -- current induced magnetisation switching
+- `sto` -- spin-torque oscillator synchronization
+- `perp_switching` -- STT perpendicular switching
+- `perp_switching_no_vcma` -- STT perpendicular switching, VCMA control disabled
+- `sot_switching` -- SOT perpendicular switching
+- `skyrmion_box` -- Thiele-model skyrmion control
+- `skyrmion_box_mumax` -- mumax3-backed skyrmion control
 - `sensor` -- VCMA sensor that balances range and sensitivity
+- `message` -- two-spin message decoding
+
+See `docs/` for a write-up and results graph per environment.
 
 ## Loading and evaluation
 
@@ -37,13 +44,13 @@ Here's an example of how to load a model and evaluate it:
 ```python
 from stable_baselines3.common.evaluation import evaluate_policy
 from run import create_env, parse_config
-from stable_baselines3 import SAC, TD3
+from stable_baselines3 import SAC
 import numpy as np
 
-config = parse_config("./configs/td3_base.yaml")
+config = parse_config("./configs/sac_perp_sw.yaml")
 env = create_env(config)
 
-model = TD3.load(
+model = SAC.load(
     "./logs/vo85y098/best_model.zip",
     print_system_info=True,
 )
