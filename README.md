@@ -68,3 +68,18 @@ for i in range(5):
     print(mean_reward, std_reward, success_rate)
     print("-" * 10)
 ```
+
+## Citing
+
+If you use this repo (in particular the `sto` env / spin-torque oscillator synchronization work), please cite:
+
+[**Reinforcement learning for spin torque oscillator tasks**](https://arxiv.org/abs/2509.10057)
+
+```bibtex
+@article{mojsiejuk_rl_sto_2025,
+	title = {Reinforcement learning for spin torque oscillator tasks},
+	url = {https://arxiv.org/abs/2509.10057},
+	author = {Mojsiejuk, Jakub and Ziętek, Sławomir and Skowroński, Witold},
+	date = {2025-09},
+}
+```
