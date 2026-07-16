@@ -22,7 +22,7 @@ env:
   j_log10_max: 12.8
   parameter_dispersion_percentage: 0.1
   device_type: SOT
-  use_vcma: False
+  use_vcma: True
   dry: True
   run_mode: full
   type: sot_switching
@@ -37,4 +37,4 @@ evaluation:
 runtime:
   num_cpu: 2
   gradient_steps: -1
-  num_timestamps: 2e5
+  num_timestamps: 3e5

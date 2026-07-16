@@ -1,5 +1,5 @@
 import matplotlib.pyplot as plt
-from envs.perp_switching_SOT import collect_n_successful_trajectories, plot_trajectories
+from envs.perp_switching import collect_n_successful_trajectories, plot_trajectories
 from stable_baselines3.common.callbacks import BaseCallback
 
 import wandb

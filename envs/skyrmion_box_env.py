@@ -207,7 +207,7 @@ class SkyrmionBoxEnv(gym.Env):
         thickness: float = 1e-9,  # m
         no_defects: int = 0,
         skyrmion_radius: float = 0.2,  # μm
-        dry: bool = False,
+        dry: bool = True,
         include_defect_features: bool = False,
         integration_method: Literal["euler", "rk4"] = "rk4",  # "euler" or "rk4"
     ):

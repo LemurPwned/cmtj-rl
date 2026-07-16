@@ -11,7 +11,7 @@ import yaml
 from callbacks.skyrmion_callback import SkyrmionTrajectoryCollectionCallback
 from callbacks.skyrmion_mumax_callback import SkyrmionMumaxTrajectoryCollectionCallback
 from callbacks.trajectory_callback import SwitchingTrajectoryCollectionCallback
-from envs.perp_switching_SOT import collect_n_successful_trajectories, plot_trajectories
+from envs.perp_switching import collect_n_successful_trajectories, plot_trajectories
 from stable_baselines3 import DQN, PPO, SAC, TD3
 from stable_baselines3.common.callbacks import EvalCallback
 from stable_baselines3.common.env_util import make_vec_env
@@ -21,6 +21,15 @@ from tqdm import tqdm
 from wandb.integration.sb3 import WandbCallback
 
 import wandb
+
+# Env classes that accept a `dry` constructor kwarg (suppresses their internal wandb.init()).
+DRY_KWARG_ENV_TYPES = {
+    "perp_switching",
+    "perp_switching_no_vcma",
+    "sot_switching",
+    "skyrmion_box",
+    "skyrmion_box_mumax",
+}
 
 parser = argparse.ArgumentParser(
     description="Reinforcement learning for spintronic devices"
@@ -53,6 +62,29 @@ def parse_config(config_path):
     with open(config_path) as f:
         config = yaml.safe_load(f)
     return config
+
+
+def evaluate_with_success_rate(model, env, n_eval_episodes):
+    """Runs evaluate_policy and also returns the mean success rate (via info['is_success']),
+    for envs that report it (e.g. HER-style goal envs)."""
+    success_buffer = []
+
+    def _log_success_callback(locals_, globals_) -> None:
+        info = locals_["info"]
+        if locals_["done"]:
+            maybe_is_success = info.get("is_success")
+            if maybe_is_success is not None:
+                success_buffer.append(maybe_is_success)
+
+    mean_reward, std_reward = evaluate_policy(
+        model,
+        env,
+        deterministic=True,
+        n_eval_episodes=n_eval_episodes,
+        callback=_log_success_callback,
+    )
+    success_rate = np.mean(success_buffer) if success_buffer else float("nan")
+    return mean_reward, std_reward, success_rate
 
 
 def create_model(net_config, env, run_id):
@@ -105,16 +137,8 @@ def create_env(config: dict):
         env_cls, env_kwargs = configuration.configure_sto_env(env_config)
     elif env_type == "sensor":
         env_cls, env_kwargs = configuration.configure_sensor_env(env_config)
-    elif env_type == "message":
-        env_cls, env_kwargs = configuration.configure_message_env(env_config)
-    elif env_type == "perp_switching":
+    elif env_type in ("perp_switching", "perp_switching_no_vcma", "sot_switching"):
         env_cls, env_kwargs = configuration.configure_perp_switching_env(env_config)
-    elif env_type == "sot_switching":
-        env_cls, env_kwargs = configuration.configure_sot_switching_env(env_config)
-    elif env_type == "perp_switching_no_vcma":
-        env_cls, env_kwargs = configuration.configure_perp_switching_env_no_vcma(
-            env_config
-        )
     elif env_type == "skyrmion_box":
         env_cls, env_kwargs = configuration.configure_skyrmion_box_env(env_config)
     elif env_type == "skyrmion_box_mumax":
@@ -283,34 +307,12 @@ def run_experiment(args):
         # Save the best model to the models directory for consistency
         loaded_model.save(f"models/{run.id}.model")
 
-        _is_success_buffer = []
-
-        def _log_success_callback(locals_, globals_) -> None:
-            """
-            Callback passed to the `evaluate_policy` function
-            in order to log the success rate (when applicable),
-            for instance when using HER.
-
-            :param locals_:
-            :param globals_:
-            """
-            info = locals_["info"]
-
-            if locals_["done"]:
-                maybe_is_success = info.get("is_success")
-                if maybe_is_success is not None:
-                    _is_success_buffer.append(maybe_is_success)
-
-        mean_reward, std_reward = evaluate_policy(
-            loaded_model,
-            eval_env,
-            deterministic=True,
-            n_eval_episodes=eval_cfg["n_eval_episodes"],
-            callback=_log_success_callback,
+        mean_reward, std_reward, success_rate = evaluate_with_success_rate(
+            loaded_model, eval_env, eval_cfg["n_eval_episodes"]
         )
         print("-" * 30)
         print("After Training")
-        print(f"Success Rate: {np.mean(_is_success_buffer)}")
+        print(f"Success Rate: {success_rate}")
         print(f"mean_reward:{mean_reward:.2f} +/- {std_reward:.2f}")
 
         # if we are in sot mode, collect n successful trajectories
@@ -332,29 +334,11 @@ def run_experiment(args):
             except Exception as e:
                 print(f"Trajectory collection/plotting failed (non-fatal): {e}")
 
-        _is_success_buffer = []
-
-        def _log_success_callback(locals_, globals_) -> None:
-            """
-            Callback passed to the `evaluate_policy` function
-            in order to log the success rate (when applicable),
-            for instance when using HER.
-
-            :param locals_:
-            :param globals_:
-            """
-            info = locals_["info"]
-
-            if locals_["done"]:
-                maybe_is_success = info.get("is_success")
-                if maybe_is_success is not None:
-                    _is_success_buffer.append(maybe_is_success)
-
-        _is_success_buffer = []
         try:
             # Test loading both model and environment
             test_eval_env_config = yaml.safe_load(open(config_save_path))
-            test_eval_env_config["env"]["dry"] = True
+            if test_eval_env_config["env"]["type"] in DRY_KWARG_ENV_TYPES:
+                test_eval_env_config["env"]["dry"] = True
             test_env = create_env(test_eval_env_config)
             # test_env = VecNormalize.load(f"./logs/{run.id}/env.pkl", test_eval_env)
             # Set to not update stats during evaluation
@@ -366,17 +350,13 @@ def run_experiment(args):
             )
             test_model = bare_model.load(f"./logs/{run.id}/best_model")
 
-            mean_reward, std_reward = evaluate_policy(
-                test_model,
-                test_env,
-                deterministic=True,
-                n_eval_episodes=eval_cfg["n_eval_episodes"],
-                callback=_log_success_callback,
+            mean_reward, std_reward, success_rate = evaluate_with_success_rate(
+                test_model, test_env, eval_cfg["n_eval_episodes"]
             )
 
             print("-" * 30)
             print("After Training -- loaded with saved env")
-            print(f"Success Rate: {np.mean(_is_success_buffer)}")
+            print(f"Success Rate: {success_rate}")
             print(f"mean_reward:{mean_reward:.2f} +/- {std_reward:.2f}")
         except Exception as e:
             # Best-effort secondary sanity check (main eval above already ran and logged) -

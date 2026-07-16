@@ -217,7 +217,7 @@ def collect_n_successful_trajectories(model, env, n_trajectories=5, max_attempts
                 if k in info[0]:
                     trajectory_data[k].append(info[0][k])
 
-            if done:
+            if done[0]:
                 if info[0]["is_success"]:
                     # Add time steps
                     trajectory_data["time"] = (
@@ -473,7 +473,7 @@ class RewardWeights:
     switching_efficiency_reward: float = -0.0
 
 
-class PerpSwitchingSOTEnv(gym.Env):
+class PerpSwitchingEnv(gym.Env):
     def __init__(
         self,
         max_steps: int,
@@ -486,7 +486,7 @@ class PerpSwitchingSOTEnv(gym.Env):
         use_vcma: bool = True,
         device_type: Literal["SOT", "STT"] = "SOT",
         run_mode: Literal["full", "shortened"] = "full",
-        dry: bool = False,
+        dry: bool = True,
         success_threshold: float = 0.05,
         use_small_obs_space: bool = False,
     ):

@@ -288,7 +288,7 @@ class SkyrmionBoxEnvMicormag(gym.Env):
         time_step: float = 0.3e-9,
         grid_size: int = 64,
         cell_size: float = 2e-9,
-        dry: bool = False,
+        dry: bool = True,
     ):
         super().__init__()
         self.dry = dry

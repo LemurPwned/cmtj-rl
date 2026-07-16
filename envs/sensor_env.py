@@ -51,7 +51,7 @@ class SensorEnv(gym.Env):
         int_time: float = 1e-12,
         sim_time: float = 20e-9,
         sample_time: float = 5e-9,
-        failure_count: int = 3,
+        failure_count: int = 5,
     ) -> None:
         if sample_time > sim_time:
             raise ValueError("sample_time must be less than sim_time")
@@ -208,7 +208,7 @@ class SensorEnv(gym.Env):
         if sum(self.fail_queue) == self.failure_count:
             done = True
             truncated = True
-            reward -= 100
+            reward -= 30
         elif self.counter >= self.max_steps:
             done = True
             truncated = False
