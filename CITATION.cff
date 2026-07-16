@@ -1,0 +1,44 @@
+# This CITATION.cff file was generated with cffinit.
+# Visit https://bit.ly/cffinit to generate yours today!
+
+cff-version: 1.2.0
+title: cmtj-rl
+message: >-
+  If you use this software, please cite it using the
+  metadata from this file.
+type: software
+authors:
+  - given-names: Jakub
+    family-names: Mojsiejuk
+    orcid: 'https://orcid.org/0000-0001-7501-3250'
+identifiers:
+  - type: url
+    value: 'https://arxiv.org/abs/2509.10057'
+  - type: url
+    value: 'https://github.com/LemurPwned/cmtj-rl'
+repository-code: 'https://github.com/LemurPwned/cmtj-rl'
+abstract: >-
+  Reinforcement learning environments for training spintronic devices
+  (spin-torque oscillators, perpendicular switching, skyrmion control,
+  VCMA sensors), built on the cmtj spintronics simulation package.
+keywords:
+  - spintronics
+  - reinforcement learning
+  - magnetism
+  - simulation
+  - spin-torque oscillator
+  - magnetic tunnel junctions
+preferred-citation:
+  type: article
+  authors:
+    - family-names: "Mojsiejuk"
+      given-names: "Jakub"
+      orcid: "https://orcid.org/0000-0001-7501-3250"
+    - family-names: "Ziętek"
+      given-names: "Sławomir"
+    - family-names: "Skowroński"
+      given-names: "Witold"
+  title: "Reinforcement learning for spin torque oscillator tasks"
+  year: 2025
+  month: 9
+  url: "https://arxiv.org/abs/2509.10057"
