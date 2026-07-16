@@ -79,7 +79,8 @@ If you use this repo (in particular the `sto` env / spin-torque oscillator synch
 @article{mojsiejuk_rl_sto_2025,
 	title = {Reinforcement learning for spin torque oscillator tasks},
 	url = {https://arxiv.org/abs/2509.10057},
-	author = {Mojsiejuk, Jakub and Ziętek, Sławomir and Skowroński, Witold},
-	date = {2025-09},
+	author = {Mojsiejuk, Jakub and Zi{\k{e}}tek, S{\l}awomir and Skowro{\'n}ski, Witold},
+	year = {2025},
+	month = {9},
 }
 ```
