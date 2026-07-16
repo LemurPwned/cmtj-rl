@@ -1,0 +1,33 @@
+net:
+  type: ppo
+  device: cpu
+  seed: 2
+  gamma: 0.99
+  policy_kwargs:
+    net_arch: [64, 64]
+    # net_arch: [32, 32]
+  learning_rate: 3e-4
+  policy: MlpPolicy
+  verbose: 1
+  batch_size: 32
+  n_steps: 256
+
+
+##### Thiele's equation #####
+env:
+  type: skyrmion_box_mumax
+  max_steps: 100
+  gilbert_damping: 0.035
+
+
+evaluation:
+  eval_freq: 20
+  log_interval: 10
+  n_eval_episodes: 5
+  eval_log_path: eval_logs
+  render: False # callback will render the environment
+
+runtime:
+  num_cpu: 1
+  gradient_steps: -1
+  num_timestamps: 2e3

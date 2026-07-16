@@ -1,20 +1,70 @@
 # CMTJ models
 
-Various models that benefit from cmtj simulation package.
+Reinforcement learning environments for training spintronic devices — spin-torque oscillators, perpendicular switching (STT/SOT), skyrmion control, and a VCMA magnetic field sensor — built on the [`cmtj`](https://pypi.org/project/cmtj/) spintronics simulation package and [`stable-baselines3`](https://stable-baselines3.readthedocs.io/en/master/) (best results with SAC).
 
-## Bayesian optimization
+- `envs/` — Gym environments, one file per device/task
+- `configs/` — per-algorithm YAML configs (net, env, evaluation, runtime settings)
+- `utils/` — env factories (`configuration.py`) and observation/reward helpers
+- `callbacks/` — SB3 training callbacks (trajectory collection for switching/skyrmion envs)
+- `docs/` — a write-up and results graph per environment
+- `run.py` — training entry point
 
-The `bayesian-optimization` model contains a script for optimizing combinations of the MTJ experiments.
+Available environments:
 
-## Reinforcement learning
+- `sto` -- spin-torque oscillator synchronization
+- `perp_switching` -- STT perpendicular switching
+- `perp_switching_no_vcma` -- STT perpendicular switching, VCMA control disabled
+- `sot_switching` -- SOT perpendicular switching
+- `skyrmion_box` -- Thiele-model skyrmion control
+- `skyrmion_box_mumax` -- mumax3-backed skyrmion control
+- `sensor` -- VCMA sensor that balances range and sensitivity
 
-The `reinforcement-learning` model contains environments for training the coupled and single MTJ spin lines.
+See `docs/` for a write-up and results graph per environment.
 
-Best results I got were from using SAC (Soft Actor Critic) algorithm from [stable-baselines3](stable-baselines3.readthedocs.io/en/master/).
+## Running training
 
-Currently supported environments:
+```bash
+usage: run.py [-h] [-c CONFIG_PATH] [-d] [-b BATCH_RUN] [-s] [-p PROJECT] [--entity ENTITY] exp_name group_name
 
-- `cmtj.envs.single_oscillator` -- a single-oscillator tuning environment
-- `cmtj.envs.sensor_env` -- magnetic field sensor
-- `cmtj.envs.message_env` -- current 2 spin decoding environment
-- `cmtj.envs.cims_env` -- current induced magnetization switching environment
+Reinforcement learning for spintronic devices
+
+positional arguments:
+  exp_name              Experiment name
+  group_name            Group name (used as the W&B run group)
+
+optional arguments:
+  -h, --help            show this help message and exit
+  -c CONFIG_PATH, --config-path CONFIG_PATH
+                        Path to config file (default: None)
+  -d, --dry             Dry run (forces WANDB_MODE=offline)
+  -b BATCH_RUN, --batch-run BATCH_RUN
+                        Set off a batch of randomised runs
+  -s, --serial          Run a batch sequentially instead of in parallel
+  -p PROJECT, --project PROJECT
+                        W&B project name (default: RL-STO)
+  --entity ENTITY       W&B entity (team or username)
+```
+
+The `configs/` folder holds one YAML per experiment (algorithm hyperparameters, env kwargs, evaluation and runtime settings).
+
+## Loading and evaluation
+
+```python
+from run import create_env, parse_config, evaluate_with_success_rate
+from stable_baselines3 import SAC
+
+config = parse_config("./configs/sac_sto.yaml")
+env = create_env(config)
+
+model = SAC.load(
+    "./logs/vo85y098/best_model.zip",
+    print_system_info=True,
+)
+
+for i in range(5):
+    mean_reward, std_reward, success_rate = evaluate_with_success_rate(
+        model, env, n_eval_episodes=30
+    )
+    print(mean_reward, std_reward, success_rate)
+    print("-" * 10)
+```
