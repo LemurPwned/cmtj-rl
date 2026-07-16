@@ -16,7 +16,11 @@ from stable_baselines3 import DQN, PPO, SAC, TD3
 from stable_baselines3.common.callbacks import EvalCallback
 from stable_baselines3.common.env_util import make_vec_env
 from stable_baselines3.common.evaluation import evaluate_policy
-from stable_baselines3.common.vec_env import VecMonitor, VecNormalize
+from stable_baselines3.common.vec_env import (
+    VecMonitor,
+    VecNormalize,
+    sync_envs_normalization,
+)
 from tqdm import tqdm
 from wandb.integration.sb3 import WandbCallback
 
@@ -131,7 +135,9 @@ def init_wandb(
 
 
 def create_env(config: dict):
-    env_config = config["env"]
+    # copy so popping "type" doesn't mutate the caller's config (e.g. the
+    # dict later passed to wandb.init for run-config logging)
+    env_config = dict(config["env"])
     env_type = env_config.pop("type")
     if env_type == "sto":
         env_cls, env_kwargs = configuration.configure_sto_env(env_config)
@@ -307,6 +313,10 @@ def run_experiment(args):
         # Save the best model to the models directory for consistency
         loaded_model.save(f"models/{run.id}.model")
 
+        # EvalCallback syncs eval_env's VecNormalize stats from env during
+        # training, but this manual eval runs after training ends, so sync
+        # once more to match the exact final training-env normalization
+        sync_envs_normalization(env, eval_env)
         mean_reward, std_reward, success_rate = evaluate_with_success_rate(
             loaded_model, eval_env, eval_cfg["n_eval_episodes"]
         )
